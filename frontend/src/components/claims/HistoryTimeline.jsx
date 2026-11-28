@@ -10,7 +10,7 @@ export function authorLabel(entry, currentUser) {
   return AUTHOR_LABELS[entry.authorRole] ?? entry.authorRole;
 }
 
-function isSelf(entry, currentUser) {
+export function isSelf(entry, currentUser) {
   return Boolean(currentUser && entry.authorId === currentUser.id && entry.authorRole === currentUser.role);
 }
 

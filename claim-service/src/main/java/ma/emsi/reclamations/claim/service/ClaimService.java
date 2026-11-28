@@ -34,6 +34,8 @@ import ma.emsi.reclamations.claim.domain.StatusHistoryRepository;
 import ma.emsi.reclamations.claim.error.ApiException;
 import ma.emsi.reclamations.claim.event.ClaimEvent;
 import ma.emsi.reclamations.claim.event.ClaimEventDispatcher;
+import ma.emsi.reclamations.claim.live.LiveUpdate;
+import ma.emsi.reclamations.claim.live.LiveUpdatePublisher;
 import ma.emsi.reclamations.claim.event.ClaimEventType;
 import ma.emsi.reclamations.claim.security.CurrentUser;
 import ma.emsi.reclamations.claim.web.dto.Dtos.AssignmentRequest;
@@ -82,11 +84,13 @@ public class ClaimService {
     private final AiPredictionRepository predictions;
     private final ClaimAccess access;
     private final ClaimEventDispatcher events;
+    private final LiveUpdatePublisher live;
 
     public ClaimService(ClaimRepository claims, CategoryRepository categories, ProcessingServiceRepository services,
                         ServiceAgentRepository serviceAgents, CommentRepository comments,
                         StatusHistoryRepository history, AttachmentRepository attachments,
-                        AiPredictionRepository predictions, ClaimAccess access, ClaimEventDispatcher events) {
+                        AiPredictionRepository predictions, ClaimAccess access, ClaimEventDispatcher events,
+                        LiveUpdatePublisher live) {
         this.claims = claims;
         this.categories = categories;
         this.services = services;
@@ -97,6 +101,7 @@ public class ClaimService {
         this.predictions = predictions;
         this.access = access;
         this.events = events;
+        this.live = live;
     }
 
     // --- Client : soumission (BF6) et complément (BF9) -------------------------------------------
@@ -130,6 +135,7 @@ public class ClaimService {
         }
         claim.appendToDescription(complement);
         claims.flush(); // met à jour updated_at (et vérifie le verrou optimiste) avant de répondre
+        live.publishAfterCommit(LiveUpdate.everyone(LiveUpdate.Type.CLAIM_UPDATED, claim.getId(), null));
         return detail(claim, user);
     }
 
@@ -170,6 +176,9 @@ public class ClaimService {
         if (!comment.isInternal()) {
             events.dispatchAfterCommit(ClaimEvent.of(ClaimEventType.PUBLIC_COMMENT_ADDED, claim, null, user));
         }
+        live.publishAfterCommit(comment.isInternal()
+                ? LiveUpdate.staffOnly(LiveUpdate.Type.COMMENT_ADDED, claim.getId(), comment.getId())
+                : LiveUpdate.everyone(LiveUpdate.Type.COMMENT_ADDED, claim.getId(), comment.getId()));
         return DtoMapper.comment(comment);
     }
 
@@ -230,6 +239,7 @@ public class ClaimService {
                     user.id(), user.role(), deciderName));
             claims.flush();
             events.dispatchAfterCommit(ClaimEvent.of(ClaimEventType.CLASSIFICATION_CHANGED, claim, status, user));
+            live.publishAfterCommit(LiveUpdate.everyone(LiveUpdate.Type.CLAIM_UPDATED, claim.getId(), null));
             if (decision != null) {
                 events.dispatchAfterCommit(ClaimEvent.of(ClaimEventType.CLASSIFICATION_FEEDBACK, claim, status, user,
                         decision.name()));
@@ -269,6 +279,7 @@ public class ClaimService {
         claims.flush();
         events.dispatchAfterCommit(ClaimEvent.of(ClaimEventType.CLASSIFICATION_FEEDBACK, claim, status, user,
                 AiFeedbackDecision.CONFIRMED.name()));
+        live.publishAfterCommit(LiveUpdate.staffOnly(LiveUpdate.Type.CLAIM_UPDATED, claim.getId(), null));
         return detail(claim, user);
     }
 
@@ -378,6 +389,7 @@ public class ClaimService {
             claims.flush();
         }
         events.dispatchAfterCommit(ClaimEvent.of(ClaimEventType.ASSIGNED, claim, status, user));
+        live.publishAfterCommit(LiveUpdate.everyone(LiveUpdate.Type.ASSIGNMENT_CHANGED, claim.getId(), null));
         return detail(claim, user);
     }
 
@@ -394,6 +406,7 @@ public class ClaimService {
         claims.flush();
         history.save(new StatusHistory(claim, from, target, user.id(), user.role(), note));
         events.dispatchAfterCommit(ClaimEvent.of(ClaimEventType.STATUS_CHANGED, claim, from, user));
+        live.publishAfterCommit(LiveUpdate.everyone(LiveUpdate.Type.STATUS_CHANGED, claim.getId(), null));
     }
 
     static void requireOpen(Claim claim) {
@@ -438,7 +451,8 @@ public class ClaimService {
     }
 
     private void internalNote(Claim claim, String text) {
-        comments.save(new Comment(claim, CurrentUser.SYSTEM.id(), CurrentUser.SYSTEM.role(), text, true));
+        Comment note = comments.save(new Comment(claim, CurrentUser.SYSTEM.id(), CurrentUser.SYSTEM.role(), text, true));
+        live.publishAfterCommit(LiveUpdate.staffOnly(LiveUpdate.Type.COMMENT_ADDED, claim.getId(), note.getId()));
         log.info("Réclamation {} laissée en classement manuel", claim.getId());
     }
 

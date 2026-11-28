@@ -34,6 +34,7 @@ Communication : REST synchrone (OpenFeign, URL fixe, pas d'Eureka) claim-service
   | Chemin            | Service cible      |
   |-------------------|--------------------|
   | `/api/auth/**`    | `lb://auth-service`  |
+  | `/api/claims/{id}/stream` (GET) | `lb://claim-service` (route `claim-stream`, sans délai, étape R) |
   | `/api/claims/**`  | `lb://claim-service` |
   | `/api/notifications/**` | `lb://notification-service` |
   | `/api/stats/**`   | `lb://stats-service` |
@@ -73,7 +74,7 @@ Communication : REST synchrone (OpenFeign, URL fixe, pas d'Eureka) claim-service
   les 401/403 portent les en-têtes CORS (sinon illisibles par le frontend).
 - `UserHeadersFilter` (GlobalFilter, toutes les routes) : supprime TOUT en-tête `X-User-*` envoyé
   par le client, puis ajoute `X-User-Id` (sub), `X-User-Email`, `X-User-Role` depuis le jeton
-  validé. `Authorization` est conservé. Les futurs services peuvent lire ces en-têtes, mais
+  validé (et `X-Token-Expires-At` = expiration du jeton, étape R). `Authorization` est conservé. Les futurs services peuvent lire ces en-têtes, mais
   doivent garder leurs propres contrôles (défense en profondeur ; ils ne sont pas exposés
   directement, seule la gateway l'est).
 
@@ -200,6 +201,35 @@ Communication : REST synchrone (OpenFeign, URL fixe, pas d'Eureka) claim-service
   pleine), `RabbitBrokerDownTest` (port fermé : création < 1 s, WARN journalisé, commentaire
   interne = aucun événement ; ids 70 000+).
 
+### Mises à jour en direct (étape R, package `live`)
+- `GET /api/claims/{id}/stream` (`ClaimStreamController`, SSE) : `ClaimAccess.loadVisible` → 404
+  comme le détail ; `X-Token-Expires-At` (posé par la gateway) déjà dépassé → 401 « Jeton invalide
+  ou expiré » (la gateway tolère 60 s d'horloge : sinon boucle ouverture / fermeture).
+- `LiveUpdate {type, claimId, itemId, audience}` : SEULEMENT des ids (jamais de texte ni de donnée
+  IA) ; `Audience.STAFF_ONLY` jamais envoyé à un client (commentaire interne, note interne du
+  classement IA, confirmation IA). Types SSE : `comment-added`, `status-changed`,
+  `assignment-changed`, `claim-updated`, `attachment-added` ; contrôle : `ready`,
+  `access-revoked`, `token-expired`, `stream-expired`, `replaced`, `shutdown`.
+- `LiveUpdatePublisher.publishAfterCommit` (comme `ClaimEventDispatcher`, erreurs avalées),
+  appelé dans `ClaimService` (commentaire, complément, correction / confirmation de
+  classification, affectation, `transition()` pour TOUT changement de statut, `internalNote`) et
+  `AttachmentService.upload`. INDÉPENDANT de RabbitMQ (contrat vers notification-service inchangé).
+- `ClaimStreamRegistry` (SmartLifecycle, phase max : ferme les flux AVANT l'arrêt progressif de
+  Tomcat) : un fil d'envoi + file bornée (`queue-capacity`), un fil de signal (`heartbeat` 25 s :
+  `: ping`, expiration, revérification de l'accès EN BASE dans une transaction lecture seule →
+  `access-revoked`), `max-duration` 15 min (ou expiration du jeton), `max-streams-per-user` 5 (le
+  plus ancien reçoit `replaced`), `max-streams` 500 (503). Écriture en échec → flux retiré.
+  Registre en MÉMOIRE : une seule instance (limite documentée).
+- `GlobalExceptionHandler` : erreurs en `application/json` FIXÉ (sinon 406 avec
+  `Accept: text/event-stream`) ; client déconnecté (`AsyncRequestNotUsableException`,
+  `DisconnectedClientHelper`) → rien.
+- Tests : `live/ClaimStreamIntegrationTest` et `live/ClaimLiveEventsIntegrationTest` (vrai port
+  HTTP + `SseTestClient`, heartbeat 300 ms, 2 flux/utilisateur ; ids 80 000+ / 85 000+).
+- Gateway : route `claim-stream` (`Path=/api/claims/{id}/stream`, `Method=GET`, AVANT
+  `claim-service`, `metadata.response-timeout: -1`) ; `UserHeadersFilter` retire puis pose
+  `X-Token-Expires-At` ; test `ClaimStreamRouteTests` (WireMock `withChunkedDribbleDelay` :
+  premier morceau reçu avant la fin = pas de tampon ; 401 ; en-tête ; métadonnées).
+
 ## notification-service (port 8083, base notification_db) — étape 8a
 - Packages : `domain` (`Notification`, `NotificationType`, dépôt), `messaging`
   (`ClaimEventMessage` côté consommateur avec type/statuts/rôle en **String** → type inconnu
@@ -309,6 +339,18 @@ Communication : REST synchrone (OpenFeign, URL fixe, pas d'Eureka) claim-service
 - Routes : `/` (tableau de bord par rôle, arrivée après connexion), `/connexion`, `/inscription`, `/profil`, `/notifications`, `/reclamations` et `/reclamations/:id` (tous
   les rôles, contenu selon le rôle), `/reclamations/nouvelle` (CLIENT), `/admin/utilisateurs`,
   `/admin/referentiels` et `/admin/ia` (ADMIN), `/403`, `*` (404).
+- **Détail en direct (étape R)** : `api/claimStream.js` (`openClaimStream` : fetch + reader,
+  `Accept: text/event-stream, application/json`, jeton en en-tête ; 401 → `reportUnauthorized()`
+  de `api/client.js` ; `SseParser`), `claims/useClaimLiveUpdates.js` (`LIVE_SETTINGS` modifiable
+  par les tests : backoff 1 s→30 s, 3 échecs → polling 15 s onglet visible + nouvel essai 2 min,
+  onglet caché 2 min → `paused`, debounce 150 ms ; `ready` → `onResync`, `replaced` → polling,
+  404 / `access-revoked` → `onRevoked`), `components/claims/LiveIndicator.jsx`. Dans
+  `ClaimDetailPage` : `reload` silencieux (compteur `loadRun`, réponse identique → même objet,
+  erreur ignorée si déjà affichée sauf 404) ; `perform` incrémente `loadRun`. `ComplementForm`
+  clé = id seul (brouillon conservé) ; `CommentsSection` : ids connus, nouveau message d'un autre
+  → `scrollIntoView` doux si la fin (`listEndRef`) est visible, sinon bouton « Nouveau message ».
+  Test : `test/live.test.jsx` (12, faux flux contrôlé) ; dans `mockApi`, un flux non simulé
+  répond **503** (le détail se comporte comme sans direct, aucune relecture parasite).
 - Classification IA (étape 7b, backend NON modifié) :
   - `claims/aiRules.js` = copie des règles serveur : `canReviewAiClassification` (staff,
     `autoClassified`, aiPrediction.outcome APPLIED, decision null, CLASSIFIED/ASSIGNED/IN_PROGRESS),
@@ -425,7 +467,7 @@ Communication : REST synchrone (OpenFeign, URL fixe, pas d'Eureka) claim-service
   rôles ARIA explicites, cartes sous `md` via `max-md:` (jamais de double rendu : les tests
   cherchent des liens uniques) ; lien du titre étendu à la ligne (`after:absolute`).
 - Pages chargées à la demande (`React.lazy` dans AppRoutes, `Suspense` dans les layouts) sauf
-  connexion / inscription. Tests : 97 (dont `layout`, `dashboard`, `detail`, `notifications`).
+  connexion / inscription. Tests : 109 (dont `layout`, `dashboard`, `detail`, `notifications`, `live`).
 - Audit Lighthouse (mobile, build, API simulée hors dépôt) : accessibilité 100, bonnes pratiques
   100, SEO 100, performance 98-100, clair et sombre (avant : accessibilité 90 sur le détail, SEO 91).
 
@@ -513,7 +555,7 @@ notification-service/ notifications dans l'application (consomme RabbitMQ), API 
 frontend/            React (Vite, Tailwind) — npm, hors Maven
 ai-classifier-service/ Python (venv) : data/, classifier/, model/, reports/, predict.py, tests/
 docs/                cahier des charges et conception
-scripts/             scripts de test manuels (test-claim-service.ps1, test-notifications.ps1 ; PowerShell 5.1, via la gateway)
+scripts/             scripts de test manuels (test-claim-service.ps1, test-notifications.ps1, test-live-updates.ps1 ; PowerShell 5.1, via la gateway)
 docker/postgres/init scripts SQL de création des bases (une par service)
 docker-compose.yml   PostgreSQL et RabbitMQ uniquement
 .env.example         modèle des variables Docker Compose

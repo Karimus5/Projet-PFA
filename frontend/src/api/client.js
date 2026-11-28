@@ -32,6 +32,16 @@ export function setUnauthorizedHandler(handler) {
   unauthorizedHandler = handler;
 }
 
+/** 401 reçu hors de apiRequest (flux en direct, api/claimStream.js) : même déconnexion centralisée. */
+export function reportUnauthorized() {
+  if (unauthorizedHandler) unauthorizedHandler();
+}
+
+/** Messages par défaut, partagés avec api/claimStream.js. */
+export function defaultMessage(status) {
+  return DEFAULT_MESSAGES[status] || `Erreur inattendue (${status}).`;
+}
+
 async function readJson(response) {
   const text = await response.text();
   if (!text) return null;

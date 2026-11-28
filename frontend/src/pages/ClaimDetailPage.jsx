@@ -12,6 +12,7 @@ import {
 import { canReviewAiClassification, isAiClassified } from '../claims/aiRules';
 import { describeError } from '../claims/errors';
 import { ageOf } from '../claims/lifecycle';
+import { useClaimLiveUpdates } from '../claims/useClaimLiveUpdates';
 import Alert from '../components/Alert';
 import AiBadge from '../components/claims/AiBadge';
 import AiClassificationPanel from '../components/claims/AiClassificationPanel';
@@ -22,6 +23,7 @@ import ClassificationPanel from '../components/claims/ClassificationPanel';
 import CommentsSection from '../components/claims/CommentsSection';
 import ComplementForm from '../components/claims/ComplementForm';
 import HistoryTimeline from '../components/claims/HistoryTimeline';
+import LiveIndicator from '../components/claims/LiveIndicator';
 import StatusActions from '../components/claims/StatusActions';
 import StatusBadge from '../components/claims/StatusBadge';
 import { Skeleton, SkeletonRegion } from '../components/ui/Skeleton';
@@ -60,6 +62,12 @@ function DetailSkeleton() {
  * Détail d'une réclamation (BF8) pour les trois rôles. Les panneaux d'action ne sont affichés
  * que si le rôle et le statut le permettent (claimRules.js) ; le serveur revérifie tout.
  * Retours d'action : toasts (succès / erreur), jamais de bandeau ni de fenêtre du navigateur.
+ *
+ * En direct (étape R) : flux SSE de la réclamation (useClaimLiveUpdates) ; chaque événement
+ * déclenche une relecture SILENCIEUSE du détail par GET /api/claims/{id} (la visibilité reste
+ * celle de l'API). Réponse identique → aucun rendu ; réponse plus ancienne qu'une autre déjà
+ * appliquée → ignorée (compteur `loadRun`) ; échec d'une relecture alors que la réclamation est
+ * affichée → on garde l'affichage (seul un 404 bascule sur « introuvable »).
  */
 export default function ClaimDetailPage() {
   const { id } = useParams();
@@ -85,17 +93,28 @@ export default function ClaimDetailPage() {
     }
   }, [location, toast]);
 
+  const loadRun = useRef(0);
+  const hasClaim = useRef(false);
+  useEffect(() => {
+    hasClaim.current = claim !== null;
+  }, [claim]);
+
   const reload = useCallback(async () => {
     if (!validId) return;
+    const run = ++loadRun.current;
     try {
-      setClaim(await claimsApi.get(id));
+      const next = await claimsApi.get(id);
+      if (run !== loadRun.current) return; // une réponse plus récente a déjà été appliquée
+      // Même contenu → même objet : pas de nouveau rendu (ni de panneau réinitialisé).
+      setClaim((previous) => (previous && JSON.stringify(previous) === JSON.stringify(next) ? previous : next));
       setNotFound(false);
       setLoadError(null);
     } catch (err) {
+      if (run !== loadRun.current) return;
       if (err.status === 404) setNotFound(true);
-      else setLoadError(describeError(err));
+      else if (!hasClaim.current) setLoadError(describeError(err));
     } finally {
-      setLoading(false);
+      if (run === loadRun.current) setLoading(false);
     }
   }, [id, validId]);
 
@@ -124,8 +143,12 @@ export default function ClaimDetailPage() {
     async (action, successText) => {
       try {
         const result = await action();
-        if (isClaimDetail(result)) setClaim(result);
-        else await reload();
+        if (isClaimDetail(result)) {
+          loadRun.current += 1; // une relecture en cours (plus ancienne) ne doit pas l'écraser
+          setClaim(result);
+        } else {
+          await reload();
+        }
         toast.success(successText);
         return null;
       } catch (err) {
@@ -136,6 +159,14 @@ export default function ClaimDetailPage() {
     },
     [reload, toast],
   );
+
+  // Mises à jour en direct, une fois la réclamation affichée (pas pour une réclamation introuvable).
+  const liveMode = useClaimLiveUpdates(validId ? id : null, {
+    enabled: validId && claim !== null && !notFound,
+    onChange: reload,
+    onResync: reload,
+    onRevoked: reload, // plus visible : la relecture répond 404 → « introuvable »
+  });
 
   if (loading && validId) return <DetailSkeleton />;
 
@@ -196,6 +227,7 @@ export default function ClaimDetailPage() {
           </span>
           <span>Réclamation n° {claim.id} · créée le {formatDateTime(claim.createdAt)}</span>
           <span>Mise à jour le {formatDateTime(claim.updatedAt)}</span>
+          <LiveIndicator mode={liveMode} />
         </p>
       </div>
 
@@ -213,7 +245,7 @@ export default function ClaimDetailPage() {
               Description
             </h2>
             <p className="mt-3 whitespace-pre-line text-[0.9375rem] leading-relaxed text-fg">{claim.description}</p>
-            {canAddComplement(claim, user) && <ComplementForm key={panelKey} claimId={claim.id} onPerform={perform} />}
+            {canAddComplement(claim, user) && <ComplementForm key={`complement-${claim.id}`} claimId={claim.id} onPerform={perform} />}
           </section>
 
           <CommentsSection claim={claim} user={user} onPerform={perform} />

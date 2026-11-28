@@ -10,6 +10,8 @@ import ma.emsi.reclamations.claim.domain.Attachment;
 import ma.emsi.reclamations.claim.domain.AttachmentRepository;
 import ma.emsi.reclamations.claim.domain.Claim;
 import ma.emsi.reclamations.claim.error.ApiException;
+import ma.emsi.reclamations.claim.live.LiveUpdate;
+import ma.emsi.reclamations.claim.live.LiveUpdatePublisher;
 import ma.emsi.reclamations.claim.security.CurrentUser;
 import ma.emsi.reclamations.claim.storage.AllowedFileType;
 import ma.emsi.reclamations.claim.storage.AttachmentProperties;
@@ -36,13 +38,15 @@ public class AttachmentService {
     private final AttachmentRepository attachments;
     private final AttachmentStorage storage;
     private final AttachmentProperties properties;
+    private final LiveUpdatePublisher live;
 
     public AttachmentService(ClaimAccess access, AttachmentRepository attachments, AttachmentStorage storage,
-                             AttachmentProperties properties) {
+                             AttachmentProperties properties, LiveUpdatePublisher live) {
         this.access = access;
         this.attachments = attachments;
         this.storage = storage;
         this.properties = properties;
+        this.live = live;
     }
 
     /** Pièce jointe et son contenu, pour le téléchargement. */
@@ -85,6 +89,9 @@ public class AttachmentService {
                     file.getSize(), storagePath, user.id()));
             saved.add(DtoMapper.attachment(attachment));
         }
+        // Une seule notification par envoi ; itemId seulement s'il n'y a qu'un fichier.
+        live.publishAfterCommit(LiveUpdate.everyone(LiveUpdate.Type.ATTACHMENT_ADDED, claimId,
+                saved.size() == 1 ? saved.get(0).id() : null));
         return saved;
     }
 

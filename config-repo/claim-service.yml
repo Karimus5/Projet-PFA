@@ -52,6 +52,15 @@ claims:
     storage-dir: ${CLAIMS_STORAGE_DIR:${user.home}/reclamations-data/attachments}
     max-file-size: 5MB
     max-files-per-claim: 5
+  # Mises à jour en direct du détail (étape R) : GET /api/claims/{id}/stream (SSE, via la gateway).
+  # Événements légers (type + ids) ; le frontend relit le détail. Registre EN MÉMOIRE : une seule
+  # instance de claim-service (limite documentée).
+  live:
+    heartbeat: 25s            # signal de présence + revérification de l'accès
+    max-duration: 15m         # durée maximale d'un flux (réduite à l'expiration du jeton)
+    max-streams-per-user: 5   # au-delà, le plus ancien flux de l'utilisateur est fermé (« replaced »)
+    max-streams: 500          # au-delà, 503 (le frontend passe à l'actualisation périodique)
+    queue-capacity: 1000      # envois en attente au maximum (au-delà : abandonnés, avec un log)
 
 # --- Classement automatique par le service IA (BF16-BF19, étape 7a) ---------------------------
 # Appel REST (OpenFeign) de ai-classifier-service à la création d'une réclamation, APRÈS son

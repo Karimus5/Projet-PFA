@@ -20,6 +20,8 @@ export function renderApp(path = '/') {
  * handlers = { 'POST /api/auth/login': { status, body } | (init, url) => ({ status, body }) }.
  * La clé ne contient que le chemin (sans query string) ; un handler fonction reçoit l'URL complète.
  * Toute requête non prévue répond 404. Renvoie le mock pour inspecter les appels.
+ * Exception : un flux en direct non prévu (GET /api/claims/{id}/stream) répond 503 : le détail
+ * fonctionne alors comme avec un direct indisponible (reconnexion en attente, aucune relecture).
  */
 export function mockApi(handlers) {
   const fetchMock = vi.fn(async (url, init = {}) => {
@@ -27,7 +29,9 @@ export function mockApi(handlers) {
     const handler = handlers[key];
     const { status, body } = typeof handler === 'function'
       ? handler(init, new URL(url))
-      : handler ?? { status: 404, body: { status: 404, message: `Non simulé : ${key}` } };
+      : handler ?? (/^GET \/api\/claims\/\d+\/stream$/.test(key)
+        ? { status: 503, body: { status: 503, message: 'Flux non simulé' } }
+        : { status: 404, body: { status: 404, message: `Non simulé : ${key}` } });
     return {
       ok: status >= 200 && status < 300,
       status,

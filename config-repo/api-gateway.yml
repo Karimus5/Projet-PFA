@@ -13,6 +13,19 @@ spring:
               uri: lb://auth-service
               predicates:
                 - Path=/api/auth/**
+            # Flux SSE du détail d'une réclamation (étape R), AVANT la route générale : requête
+            # longue (jusqu'à 15 min) → aucun délai de réponse (response-timeout -1). Pas de mise
+            # en mémoire tampon : text/event-stream fait partie des « streaming-media-types » de
+            # la gateway, chaque événement est relayé (flush) dès réception. Jeton vérifié comme
+            # partout (règles gateway.security) ; X-Token-Expires-At transmis par UserHeadersFilter.
+            - id: claim-stream
+              uri: lb://claim-service
+              predicates:
+                - Path=/api/claims/{id}/stream
+                - Method=GET
+              metadata:
+                response-timeout: -1
+                connect-timeout: 2000
             - id: claim-service
               uri: lb://claim-service
               predicates:

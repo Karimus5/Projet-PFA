@@ -234,6 +234,24 @@ piège de focus, Échap) à la place de `window.confirm` : **aucune fenêtre du 
 utilisée** ; squelettes de chargement ; états vides illustrés avec une action ; erreurs avec
 « Réessayer ». Les erreurs de saisie restent affichées sous les champs.
 
+**Détail en direct (étape R)** — `src/api/claimStream.js` (`fetch` en flux + `SseParser` :
+le jeton part dans l'en-tête Authorization, jamais dans l'URL ; EventSource ne le permet pas),
+`src/claims/useClaimLiveUpdates.js`, `src/components/claims/LiveIndicator.jsx` :
+- à l'ouverture du détail, le flux est ouvert ; chaque événement (regroupés sur 150 ms) relit
+  `GET /api/claims/{id}` **sans écran de chargement** ; réponse identique → aucun rendu ; une
+  réponse plus ancienne qu'une autre déjà affichée est ignorée ;
+- le **brouillon** du commentaire (et du complément) est conservé ; le défilement n'est jamais
+  forcé : si la fin des échanges est visible, défilement doux vers le nouveau message, sinon un
+  bouton **« Nouveau message »** ; son propre commentaire n'apparaît qu'une fois (liste lue du
+  serveur, clé = id) ;
+- reconnexion automatique à délai croissant (1 s, 2 s, 4 s… 30 s), relecture complète à chaque
+  reconnexion ; après **3 échecs** : **actualisation périodique** (15 s, onglet visible
+  seulement) avec un nouvel essai du flux toutes les 2 min ;
+- flux fermé en quittant la page ou après 2 min d'onglet caché (« En pause »), tout est relu au
+  retour ; accès retiré → « Réclamation introuvable » ; 401 → déconnexion habituelle ;
+- indicateur discret « En direct » / « Connexion… » / « Actualisation périodique » / « En
+  pause » (`role="status"`, annoncé poliment).
+
 **Détail d'une réclamation** : référence `R-0042`, ancienneté (« Ouverte depuis 3 jours »,
 « Clôturée après 5 jours », dates lues dans l'historique), **barre de progression du cycle de vie**
 (Nouvelle → Clôturée, étape actuelle `aria-current="step"`, rejet affiché à part), échanges avec
@@ -360,6 +378,7 @@ Le frontend n'appelle que la passerelle. Routes définies dans `config-repo/api-
 | Chemin           | Service (nom Eureka) | État                |
 |------------------|----------------------|---------------------|
 | `/api/auth/**`   | auth-service         | disponible          |
+| `/api/claims/{id}/stream` (GET) | claim-service (route `claim-stream`) | flux SSE, sans délai de réponse (étape R) |
 | `/api/claims/**` | claim-service        | disponible          |
 | `/api/notifications/**` | notification-service | disponible (jeton exigé, tous les rôles) |
 | `/api/stats/**`  | stats-service        | à venir → 503       |
@@ -482,6 +501,7 @@ Tous les chemins sont sous `/api/claims`. claim-service identifie l'appelant par
 | PUT   | `/api/claims/{id}/assignment` | AGENT/ADMIN | `{serviceId, agentId?}` (BF15, BF23) |
 | POST  | `/api/claims/{id}/attachments` | tous (si visible) | multipart, partie `files` (un ou plusieurs fichiers) |
 | GET   | `/api/claims/{id}/attachments/{attachmentId}` | tous (si visible) | téléchargement |
+| GET   | `/api/claims/{id}/stream` | tous (si visible, sinon 404) | flux SSE des changements (étape R, voir « Mises à jour en direct ») |
 | GET   | `/api/claims/categories`, `/api/claims/services`, `/api/claims/services/{id}/agents` | AGENT, ADMIN | listes déroulantes |
 | POST/PUT/DELETE | `/api/claims/admin/services[/{id}]` | ADMIN | `{name, description?}` (BF22) |
 | POST/PUT/DELETE | `/api/claims/admin/categories[/{id}]` | ADMIN | `{name, description?, serviceId}` (BF22) |
@@ -595,6 +615,82 @@ Chaque action est publiée **après validation de la transaction** : `CREATED`, 
 `CLASSIFICATION_FEEDBACK`. Un commentaire interne ou un classement IA non appliqué ne produit
 aucun événement. Voir [Notifications](#notifications-notification-service-via-la-gateway) pour le
 format des messages et les destinataires.
+
+### Mises à jour en direct (étape R)
+Toutes les personnes qui ont le détail d'une réclamation ouvert voient les nouveaux commentaires,
+changements de statut, affectations, compléments, classifications et pièces jointes **sans
+recharger la page**.
+
+**Fonctionnement** : flux SSE `GET /api/claims/{id}/stream` (claim-service, relayé par la gateway).
+Les événements sont **légers** — `{type, claimId, itemId?}`, jamais le texte d'un commentaire ni
+une donnée du modèle d'IA — et partent **après validation de la transaction** (rien si l'action
+échoue). À chaque événement, le frontend relit le détail par `GET /api/claims/{id}` : la
+visibilité reste exactement celle de l'API.
+
+| Événement SSE | Déclencheur | Reçu par |
+|---------------|-------------|----------|
+| `ready` | ouverture acceptée | l'appelant |
+| `comment-added` | commentaire public (itemId = id) | tous ceux qui voient la réclamation |
+| `comment-added` | commentaire **interne**, note interne du classement IA | **agents et admins seulement** |
+| `status-changed` | tout changement de statut (manuel, classement, affectation, IA) | tous |
+| `assignment-changed` | affectation ou réaffectation | tous |
+| `claim-updated` | complément du client, correction de classification | tous |
+| `claim-updated` | confirmation d'une classification IA | agents et admins seulement |
+| `attachment-added` | pièce jointe ajoutée (itemId si un seul fichier) | tous |
+| `access-revoked` | l'appelant ne voit plus la réclamation (réaffectation, agent détaché) | puis flux fermé |
+| `token-expired`, `stream-expired`, `replaced`, `shutdown` | expiration du jeton, durée maximale, trop de flux pour l'utilisateur, arrêt du service | puis flux fermé |
+| `: ping` (commentaire SSE) | toutes les 25 s | signal de présence |
+
+**Accès** : mêmes règles que le détail — réclamation non visible (autre client, agent sans lien)
+→ **404**, en-têtes d'identité absents → 401. L'accès est **revérifié en base** à chaque
+événement et à chaque signal de présence. Une erreur reste du JSON même si le client n'accepte
+que `text/event-stream`.
+
+**Réglages** (`config-repo/claim-service.yml`, `claims.live.*`) :
+
+| Propriété | Défaut | Rôle |
+|-----------|--------|------|
+| `heartbeat` | 25s | signal de présence + revérification de l'accès |
+| `max-duration` | 15m | durée maximale d'un flux (le frontend se reconnecte) |
+| `max-streams-per-user` | 5 | au-delà, le plus ancien flux reçoit `replaced` |
+| `max-streams` | 500 | au-delà, 503 (le frontend passe à l'actualisation périodique) |
+| `queue-capacity` | 1000 | envois en attente au maximum (au-delà : abandonnés, avec un log) |
+
+**Jeton** : la gateway ne vérifie le jeton qu'à l'ouverture. Elle transmet donc son expiration
+(`X-Token-Expires-At`, secondes Unix ; valeur envoyée par le client retirée) et claim-service
+ferme le flux à cette heure (`token-expired`). Un flux demandé avec un jeton déjà expiré (la
+gateway tolère 60 s de décalage d'horloge) reçoit **401** « Jeton invalide ou expiré » → le
+frontend déconnecte (« session expirée »).
+
+**Non bloquant** : les envois passent par un fil dédié avec une file bornée ; une action de
+l'utilisateur n'attend jamais un flux et n'échoue jamais à cause de lui. Un client parti est
+nettoyé à la première écriture (au plus tard au signal suivant). À l'arrêt de claim-service, tous
+les flux sont fermés (`shutdown`) avant l'arrêt progressif du serveur web.
+
+**Gateway** : route dédiée `claim-stream` (`GET /api/claims/{id}/stream`, avant la route
+générale) sans délai de réponse (`response-timeout: -1`) ; `text/event-stream` est relayé au fil
+de l'eau (pas de mise en mémoire tampon) ; même validation du jeton que partout.
+
+**Frontend** (`/reclamations/:id`) : voir « Détail en direct » dans la section Frontend.
+
+**Script** : `scripts/test-live-updates.ps1` (services lancés) vérifie l'ouverture, la réception
+des événements (délai mesuré), les refus d'accès (404 / 401), l'absence de fuite (contenu des
+commentaires, commentaire interne vers le client, jetons) et le signal de présence :
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts\test-live-updates.ps1
+powershell -ExecutionPolicy Bypass -File scripts\test-live-updates.ps1 -SkipHeartbeat   # sans l'attente du ping (35 s)
+```
+Comptes de test `live.*@test.ma` désactivés à la fin ; la réclamation de test reste en base.
+
+**Limites connues** :
+- **Une seule instance de claim-service** : les flux sont gardés en mémoire ; avec plusieurs
+  instances, un événement n'atteindrait pas les flux ouverts sur une autre (piste : diffusion
+  par RabbitMQ, une file par instance).
+- Pas de reprise des événements manqués (pas d'identifiant `Last-Event-ID`) : à chaque
+  reconnexion, le frontend relit tout le détail.
+- La suppression d'une pièce jointe n'existe pas dans l'API : seul l'ajout est diffusé.
+- Un agent détaché de son service garde son flux jusqu'au signal de présence suivant (25 s au
+  plus) ou au prochain événement de la réclamation.
 
 ### Limites connues
 - **Confiance dans la gateway** : claim-service ne revalide pas le JWT ; il croit les en-têtes

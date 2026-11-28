@@ -1,20 +1,77 @@
-import { Lock, MessageSquare, Send } from 'lucide-react';
-import { useState } from 'react';
+import { ArrowDown, Lock, MessageSquare, Send } from 'lucide-react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { claimsApi } from '../../api/claimsApi';
 import { canSeeInternalComments, isOpen, visibleComments } from '../../claims/claimRules';
 import { formatDateTime } from '../../utils/format';
 import { validateComment } from '../../utils/validation';
 import { Spinner } from '../PageLoader';
 import TextAreaField from '../TextAreaField';
-import { AuthorAvatar, authorLabel } from './HistoryTimeline';
+import { AuthorAvatar, authorLabel, isSelf } from './HistoryTimeline';
+
+/** Marge (px) sous laquelle la fin de la liste est considérée comme visible. */
+const NEAR_END = 120;
+
+function prefersReducedMotion() {
+  return typeof window !== 'undefined' && window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+}
 
 /**
  * Commentaires (BF13). Les commentaires internes (agents et admins) sont mis en évidence ; un client
  * ne les reçoit pas du serveur et, par sécurité, ils sont aussi filtrés ici.
+ *
+ * Mise à jour en direct (étape R) : la liste vient toujours du serveur (clé = id du commentaire :
+ * jamais de doublon, même si l'événement de son propre envoi revient). Nouveau message d'un autre :
+ * si la fin de la liste est visible, défilement doux jusqu'à lui ; sinon bouton « Nouveau message »
+ * (le défilement de l'utilisateur n'est jamais forcé). Le formulaire n'est pas remonté : le texte
+ * en cours de saisie est conservé.
  */
 export default function CommentsSection({ claim, user, onPerform }) {
   const comments = visibleComments(claim.comments, user);
   const staff = canSeeInternalComments(user);
+  const listEndRef = useRef(null);
+  const knownIds = useRef(null);
+  const [unseenId, setUnseenId] = useState(null);
+  const idsKey = comments.map((c) => c.id).join(',');
+
+  const isNearEnd = useCallback(() => {
+    const end = listEndRef.current;
+    if (!end) return true;
+    return end.getBoundingClientRect().top <= window.innerHeight + NEAR_END;
+  }, []);
+
+  const scrollToComment = useCallback((id, { focus = false } = {}) => {
+    const element = document.getElementById(`commentaire-${id}`);
+    if (!element) return;
+    element.scrollIntoView?.({ behavior: prefersReducedMotion() ? 'auto' : 'smooth', block: 'nearest' });
+    if (focus) element.focus({ preventScroll: true });
+  }, []);
+
+  // Nouveaux commentaires (d'autres personnes) depuis le dernier rendu.
+  useEffect(() => {
+    if (knownIds.current === null) {
+      knownIds.current = new Set(comments.map((c) => c.id));
+      return;
+    }
+    const fresh = comments.filter((c) => !knownIds.current.has(c.id));
+    fresh.forEach((c) => knownIds.current.add(c.id));
+    const fromOthers = fresh.filter((c) => !isSelf(c, user));
+    if (fromOthers.length === 0) return;
+    if (isNearEnd()) {
+      scrollToComment(fromOthers[fromOthers.length - 1].id);
+    } else {
+      setUnseenId((current) => current ?? fromOthers[0].id);
+    }
+  }, [idsKey]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // L'utilisateur descend lui-même jusqu'à la fin : le bouton n'a plus lieu d'être.
+  useEffect(() => {
+    if (unseenId == null) return undefined;
+    const onScroll = () => {
+      if (isNearEnd()) setUnseenId(null);
+    };
+    window.addEventListener('scroll', onScroll, { passive: true });
+    return () => window.removeEventListener('scroll', onScroll);
+  }, [unseenId, isNearEnd]);
 
   return (
     <section className="card" aria-labelledby="commentaires-titre">
@@ -39,8 +96,10 @@ export default function CommentsSection({ claim, user, onPerform }) {
           {comments.map((comment) => (
             <li
               key={comment.id}
+              id={`commentaire-${comment.id}`}
+              tabIndex={-1}
               data-testid={comment.internal ? 'commentaire-interne' : 'commentaire-public'}
-              className="flex gap-3"
+              className="flex scroll-mt-24 gap-3 rounded-lg outline-none focus-visible:ring-2 focus-visible:ring-accent"
             >
               <AuthorAvatar entry={comment} currentUser={user} size="md" />
               <div
@@ -65,6 +124,23 @@ export default function CommentsSection({ claim, user, onPerform }) {
             </li>
           ))}
         </ul>
+      )}
+      <div ref={listEndRef} aria-hidden="true" />
+
+      {unseenId != null && (
+        <div className="sticky bottom-4 z-10 mt-3 flex justify-center">
+          <button
+            type="button"
+            className="btn-primary btn-sm shadow-overlay"
+            onClick={() => {
+              scrollToComment(unseenId, { focus: true });
+              setUnseenId(null);
+            }}
+          >
+            <ArrowDown aria-hidden="true" />
+            Nouveau message
+          </button>
+        </div>
       )}
 
       {isOpen(claim.status) ? (
