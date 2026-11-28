@@ -35,8 +35,9 @@ export const NAV_ITEMS = [
   { label: 'Réclamations du service', to: '/reclamations', roles: ['AGENT'], available: true, icon: Inbox, section: 'main' },
   { label: 'Réclamations', to: '/reclamations', roles: ['ADMIN'], available: true, icon: Inbox, section: 'main' },
 
-  // Emplacements réservés : notification-service (BF10) et stats-service (BF24-BF26), backend à venir.
-  { label: 'Notifications', roles: ALL, available: false, icon: Bell, section: 'main' },
+  // Notifications (BF10, notification-service) : tous les rôles.
+  { label: 'Notifications', to: '/notifications', roles: ALL, available: true, icon: Bell, section: 'main' },
+  // Emplacement réservé : stats-service (BF24-BF26), backend à venir.
   { label: 'Statistiques', roles: ['ADMIN'], available: false, icon: ChartColumn, section: 'main' },
 
   { label: 'Référentiels', to: '/admin/referentiels', roles: ['ADMIN'], available: true, icon: FolderTree, section: 'admin' }, // BF22
@@ -84,6 +85,8 @@ export function breadcrumbsFor(pathname, role) {
     if (second) crumbs.push({ label: labels[second] ?? second });
   } else if (first === 'profil') {
     crumbs.push({ label: 'Mon profil' });
+  } else if (first === 'notifications') {
+    crumbs.push({ label: 'Notifications' });
   } else {
     return [];
   }

@@ -1,11 +1,12 @@
-import { Bell, Menu } from 'lucide-react';
+import { Menu } from 'lucide-react';
+import NotificationBell from '../notifications/NotificationBell';
 import ThemeToggle from '../ThemeToggle';
 import Breadcrumbs from './Breadcrumbs';
 import UserMenu from './UserMenu';
 
 /**
- * En-tête des pages connectées : bouton de menu (mobile), fil d'Ariane, notifications (emplacement
- * réservé : notification-service à venir, BF10), thème, compte.
+ * En-tête des pages connectées : bouton de menu (mobile), fil d'Ariane, cloche des notifications
+ * (BF10, notification-service), thème, compte.
  */
 export default function Topbar({ user, onLogout, onOpenMenu, menuOpen, menuId }) {
   return (
@@ -26,16 +27,7 @@ export default function Topbar({ user, onLogout, onOpenMenu, menuOpen, menuId })
       </div>
 
       <div className="flex items-center gap-1">
-        <button
-          type="button"
-          aria-disabled="true"
-          aria-label="Notifications (bientôt disponible)"
-          title="Notifications — bientôt disponible"
-          className="btn-ghost btn-icon cursor-not-allowed opacity-60"
-          onClick={(event) => event.preventDefault()}
-        >
-          <Bell aria-hidden="true" />
-        </button>
+        <NotificationBell />
         <ThemeToggle />
         <span aria-hidden="true" className="mx-1.5 hidden h-6 w-px bg-line sm:block" />
         <UserMenu user={user} onLogout={onLogout} />

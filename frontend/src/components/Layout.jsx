@@ -2,6 +2,7 @@ import { X } from 'lucide-react';
 import { Suspense, useEffect, useRef, useState } from 'react';
 import { Link, Outlet, useLocation } from 'react-router';
 import { useAuth } from '../auth/AuthContext';
+import { NotificationsProvider } from '../notifications/NotificationsContext';
 import Logo from './layout/Logo';
 import Sidebar from './layout/Sidebar';
 import Topbar from './layout/Topbar';
@@ -119,7 +120,9 @@ export default function Layout() {
     );
   }
 
+  // Notifications (compteur rafraîchi périodiquement) : seulement une fois connecté.
   return (
+    <NotificationsProvider>
     <div className="min-h-screen bg-canvas text-fg">
       <SkipLink />
       {/* Bureau : menu fixe, repliable */}
@@ -149,5 +152,6 @@ export default function Layout() {
         </footer>
       </div>
     </div>
+    </NotificationsProvider>
   );
 }

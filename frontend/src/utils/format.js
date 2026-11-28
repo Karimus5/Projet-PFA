@@ -46,12 +46,19 @@ export function formatDuration(fromIso, to = new Date()) {
   return `${months} mois`;
 }
 
-const relativeFormatter = new Intl.RelativeTimeFormat('fr-FR', { numeric: 'auto' });
+const relativeFormatters = {
+  long: new Intl.RelativeTimeFormat('fr-FR', { numeric: 'auto' }),
+  short: new Intl.RelativeTimeFormat('fr-FR', { numeric: 'auto', style: 'short' }),
+};
 
-/** Date relative courte : « il y a 5 minutes », « hier », « il y a 3 jours » (au-delà de 30 jours : date). */
-export function formatRelative(isoString, now = new Date()) {
+/**
+ * Date relative : « il y a 5 minutes », « hier », « il y a 3 jours » (au-delà de 30 jours : date).
+ * style 'short' : « il y a 5 min », « il y a 2 h ».
+ */
+export function formatRelative(isoString, now = new Date(), { style = 'long' } = {}) {
   const date = parse(isoString);
   if (!date) return '—';
+  const relativeFormatter = relativeFormatters[style] ?? relativeFormatters.long;
   const diff = date.getTime() - now.getTime();
   const abs = Math.abs(diff);
   if (abs < MINUTE) return 'à l’instant';

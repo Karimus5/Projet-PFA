@@ -11,9 +11,9 @@ describe('Menu latéral selon le rôle', () => {
   afterEach(() => window.localStorage.clear());
 
   it.each([
-    ['CLIENT', CLIENT, ['Tableau de bord', 'Mes réclamations', 'Nouvelle réclamation', 'Mon profil']],
-    ['AGENT', AGENT, ['Tableau de bord', 'Réclamations du service', 'Mon profil']],
-    ['ADMIN', ADMIN, ['Tableau de bord', 'Réclamations', 'Référentiels', 'Utilisateurs', 'Intelligence artificielle', 'Mon profil']],
+    ['CLIENT', CLIENT, ['Tableau de bord', 'Mes réclamations', 'Nouvelle réclamation', 'Notifications', 'Mon profil']],
+    ['AGENT', AGENT, ['Tableau de bord', 'Réclamations du service', 'Notifications', 'Mon profil']],
+    ['ADMIN', ADMIN, ['Tableau de bord', 'Réclamations', 'Notifications', 'Référentiels', 'Utilisateurs', 'Intelligence artificielle', 'Mon profil']],
   ])('%s : seules ses entrées sont des liens', async (_role, account) => {
     tokenStorage.set('jeton');
     mockApi({ 'GET /api/auth/me': { status: 200, body: account } });
@@ -25,19 +25,16 @@ describe('Menu latéral selon le rôle', () => {
     expect(linkNames(nav)).toEqual(expected);
   });
 
-  it('les entrées Notifications et Statistiques sont réservées, sans lien', async () => {
+  it('l’entrée Statistiques est réservée, sans lien ; Notifications est un lien pour tous les rôles', async () => {
     tokenStorage.set('jeton');
     mockApi({ 'GET /api/auth/me': { status: 200, body: ADMIN } });
     renderApp('/profil');
 
     await screen.findByRole('heading', { name: 'Mon profil' });
     const nav = screen.getByRole('navigation', { name: 'Navigation principale' });
-    for (const label of ['Notifications', 'Statistiques']) {
-      expect(within(nav).queryByRole('link', { name: label })).not.toBeInTheDocument();
-      expect(within(nav).getByText(label).closest('[aria-disabled="true"]')).not.toBeNull();
-    }
-    // Emplacement des notifications dans l'en-tête, désactivé.
-    expect(screen.getByRole('button', { name: 'Notifications (bientôt disponible)' })).toHaveAttribute('aria-disabled', 'true');
+    expect(within(nav).queryByRole('link', { name: 'Statistiques' })).not.toBeInTheDocument();
+    expect(within(nav).getByText('Statistiques').closest('[aria-disabled="true"]')).not.toBeNull();
+    expect(within(nav).getByRole('link', { name: 'Notifications' })).toHaveAttribute('href', '/notifications');
   });
 
   it('le menu se replie (libellés conservés pour les lecteurs d’écran) et le choix est mémorisé', async () => {

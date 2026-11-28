@@ -17,10 +17,10 @@ manuel si l'IA est indisponible ou peu confiante. Rôles : client, agent, admini
 | api-gateway            | Spring Cloud Gateway (WebFlux) | 8080 | —          | fait (JWT vérifié) |
 | auth-service           | Spring Boot + Security/JWT | 8081  | auth_db        | fait     |
 | claim-service          | Spring Boot + OpenFeign + Resilience4j | 8082 | claim_db | fait (avec IA) |
-| notification-service   | Spring Boot + AMQP (RabbitMQ) | 8083 | notification_db| fait (8a, API ; frontend 8b à faire) |
+| notification-service   | Spring Boot + AMQP (RabbitMQ) | 8083 | notification_db| fait (8a API, 8b frontend) |
 | stats-service          | Spring Boot                | 8084  | stats_db       | à faire  |
 | ai-classifier-service  | Python / FastAPI / scikit-learn | 8000 | —        | fait (API, 127.0.0.1) |
-| frontend               | React + Vite + Tailwind    | 5173  | —              | fait (auth, admin, réclamations, IA, tableaux de bord, refonte F) |
+| frontend               | React + Vite + Tailwind    | 5173  | —              | fait (auth, admin, réclamations, IA, tableaux de bord, refonte F, notifications 8b) |
 
 Communication : REST synchrone (OpenFeign, URL fixe, pas d'Eureka) claim-service → ai-classifier-service avec timeout + disjoncteur + repli ;
 événements asynchrones RabbitMQ (exchange topic `reclamations.claims`) pour notifications (fait) et statistiques (à faire).
@@ -303,10 +303,10 @@ Communication : REST synchrone (OpenFeign, URL fixe, pas d'Eureka) claim-service
   jeton), `auth/AuthContext.jsx` (user lu via GET /me), `auth/RouteGuards.jsx` (`ProtectedRoute
   roles`, `GuestOnlyRoute`, `HomeRedirect`), `navigation.js` (menu par rôle ; `exclude` = sous-chemin
   qui ne surligne pas l'entrée), `claims/` (`claimRules.js`, `attachmentRules.js`, `errors.js`),
-  `components/` (+ `components/claims/`, `components/layout/`, `components/ui/`), `dashboard/`, `pages/`, `utils/` (validation identique au backend,
+  `components/` (+ `components/claims/`, `components/layout/`, `components/notifications/`, `components/ui/`), `dashboard/`, `notifications/`, `pages/`, `utils/` (validation identique au backend,
   formats date/heure/taille), `test/` (setup, `renderApp`, `mockApi`, données `claimDetail`,
   `assignedClaim`, `REFERENCE_HANDLERS`).
-- Routes : `/` (tableau de bord par rôle, arrivée après connexion), `/connexion`, `/inscription`, `/profil`, `/reclamations` et `/reclamations/:id` (tous
+- Routes : `/` (tableau de bord par rôle, arrivée après connexion), `/connexion`, `/inscription`, `/profil`, `/notifications`, `/reclamations` et `/reclamations/:id` (tous
   les rôles, contenu selon le rôle), `/reclamations/nouvelle` (CLIENT), `/admin/utilisateurs`,
   `/admin/referentiels` et `/admin/ia` (ADMIN), `/403`, `*` (404).
 - Classification IA (étape 7b, backend NON modifié) :
@@ -360,10 +360,39 @@ Communication : REST synchrone (OpenFeign, URL fixe, pas d'Eureka) claim-service
   `<html>` (`@custom-variant dark` dans `index.css`), `theme/theme.js` (choix en localStorage,
   sinon thème du système), `components/ThemeToggle.jsx` dans l'en-tête, script anti-flash dans
   `index.html`.
-- Futures pages (Notifications, Statistiques, déjà réservées dans `navigation.js` avec
-  `available: false`, + cloche désactivée dans `layout/Topbar.jsx`) : ajouter la route (lazy) dans
-  `AppRoutes.jsx`, passer l'entrée à `available: true` avec un `to`, ajouter son libellé dans
-  `breadcrumbsFor`.
+- Future page Statistiques (réservée dans `navigation.js` avec `available: false`) : ajouter la
+  route (lazy) dans `AppRoutes.jsx`, passer l'entrée à `available: true` avec un `to`, ajouter son
+  libellé dans `breadcrumbsFor` (fait ainsi pour Notifications en 8b).
+- **Notifications (étape 8b, backend NON modifié)** :
+  - `api/notificationsApi.js` : SEULS les 4 endpoints de notification-service (`list({read, page,
+    size})`, `unreadCount`, `markRead(id)`, `markAllRead`). Ne pas en inventer.
+  - `notifications/NotificationsContext.jsx` : `NotificationsProvider` monté dans `Layout.jsx`
+    (branche connectée seulement → arrêt à la déconnexion) ; `useNotifications()` → `{count, error,
+    loaded, version, refresh, markRead, markAllRead, markSeen}`. Rafraîchissement par `setTimeout`
+    en chaîne : `NOTIFICATION_POLLING.interval` 30 s, rien si `document.visibilityState ===
+    'hidden'`, relance immédiate sur `visibilitychange`, délai doublé à chaque échec jusqu'à
+    `maxBackoff` 5 min ; une seule requête à la fois (`inFlight`) ; `refreshAfterChange` après un
+    marquage. `NOTIFICATION_POLLING` est un objet modifiable : les tests raccourcissent les délais
+    (pas de fausses horloges).
+  - Nouvelles arrivées : `maxSeenId` = plus grand id connu (établi au 1er chargement sans toast ;
+    mis à jour par `markSeen` depuis le panneau et la page) ; hausse du compteur → relecture de 4
+    non lues → `toast.notify(message)` pour celles d'id supérieur, ≤ 3, sinon un résumé ;
+    `version` + 1 (la page 0 se recharge, le panneau ouvert aussi).
+  - `Toast.jsx` : type `notification` (`useToast().notify`, icône cloche, `role="status"`) plafonné
+    à `MAX_NOTIFICATION_TOASTS` = 3 (les plus anciens cèdent la place).
+  - `components/notifications/NotificationBell.jsx` (pastille `badgeLabel` « 9+ », panneau
+    `role="dialog"` non modal, focus à l'ouverture, flèches, Échap → focus sur la cloche, fermeture
+    au clic extérieur / Tab hors du panneau, 8 dernières, état dégradé `BellOff`) ;
+    `NotificationItem.jsx` (icône du type via `notifications/notificationTypes.js`, « Non lue : »
+    en `sr-only`, date `formatRelative(..., { style: 'short' })`) ;
+    `notifications/useOpenNotification.js` (marque comme lue SANS attendre, puis navigue vers
+    `/reclamations/:claimId`).
+  - `pages/NotificationsPage.jsx` (`/notifications`, tous les rôles) : `?filtre=non-lues&page=`,
+    `Pagination` (prop `noun`), page vide après marquage → page précédente.
+  - Tests : `test/notifications.test.jsx` (15 : pastille, panneau clavier, clic → PATCH + détail,
+    tout marquer, état dégradé + Réessayer, toast d'arrivée, résumé > 3, onglet caché, espacement
+    des tentatives, page : filtre, pagination, marquage, erreur). Toute requête non simulée répond
+    404 dans `mockApi` : dans les autres tests, la cloche est simplement en état dégradé.
 
 ### Identité visuelle et composants (étape F, direction « Console de service » choisie par l'utilisateur)
 - **Jetons dans `src/index.css`** : variables CSS (`--canvas`, `--surface`, `--surface-2/3`, `--line`,
@@ -396,7 +425,7 @@ Communication : REST synchrone (OpenFeign, URL fixe, pas d'Eureka) claim-service
   rôles ARIA explicites, cartes sous `md` via `max-md:` (jamais de double rendu : les tests
   cherchent des liens uniques) ; lien du titre étendu à la ligne (`after:absolute`).
 - Pages chargées à la demande (`React.lazy` dans AppRoutes, `Suspense` dans les layouts) sauf
-  connexion / inscription. Tests : 82 (dont `layout`, `dashboard`, `detail`).
+  connexion / inscription. Tests : 97 (dont `layout`, `dashboard`, `detail`, `notifications`).
 - Audit Lighthouse (mobile, build, API simulée hors dépôt) : accessibilité 100, bonnes pratiques
   100, SEO 100, performance 98-100, clair et sombre (avant : accessibilité 90 sur le détail, SEO 91).
 
@@ -494,14 +523,15 @@ docker-compose.yml   PostgreSQL et RabbitMQ uniquement
 1. ✅ Socle : config-server, discovery-service, docker-compose (PostgreSQL).
 2. ✅ api-gateway (routes, CORS, logs) ; ✅ auth-service (BF1–BF5, BF21) ; ✅ vérification JWT à la gateway.
 3. ✅ claim-service sans IA (BF6–BF15, BF22, BF23) ; ✅ 8a notification-service (BF10, backend) +
-   RabbitMQ ; à venir : 8b frontend des notifications, stats-service (BF24–BF26).
+   RabbitMQ ; ✅ 8b frontend des notifications ; à venir : stats-service (BF24–BF26).
 4. ai-classifier-service : ✅ 6 (jeu de données, modèle, évaluation — 94,9 % accuracy / F1 macro
    sur le test) ; ✅ 7a (API FastAPI + intégration claim-service, BF14, BF16–BF20, backend) ;
    ✅ 7b (frontend : panneau Classification, Confirmer/Corriger, badge IA, page /admin/ia) ;
    à venir : notebook d'évaluation.
 5. Frontend React : ✅ 5a (connexion, inscription, profil, admin utilisateurs) ; ✅ 5c (pages
    réclamations client/agent/admin, référentiels) ; ✅ F (refonte visuelle, tableaux de bord par
-   rôle, cycle de vie, toasts, modales) ; à venir : pages Notifications et Statistiques.
+   rôle, cycle de vie, toasts, modales) ; ✅ 8b notifications (cloche, panneau, page) ; à venir :
+   page Statistiques.
 6. Tests d'intégration, charge, évaluation du modèle.
 7. Documentation (OpenAPI/Swagger), rapport, soutenance.
 

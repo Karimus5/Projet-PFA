@@ -176,6 +176,7 @@ copier `frontend/.env.example` en `frontend/.env`.
 | `/connexion`, `/inscription` | public | écran partagé (visuel du cycle de vie sur grand écran) ; validation côté client (email valide, mot de passe de 8 caractères minimum) |
 | `/`                       | tous   | **tableau de bord propre au rôle** (voir ci-dessous) ; page d'arrivée après connexion |
 | `/profil`                 | tous   | modifier son nom, changer son mot de passe en saisissant l'ancien |
+| `/notifications`          | tous   | notifications de l'utilisateur, plus récentes d'abord, 10 par page ; filtre **Toutes / Non lues** (`?filtre=non-lues&page=...`) ; clic = marquée comme lue + ouverture de la réclamation ; « Marquer comme lue » par ligne ; « Tout marquer comme lu » ; états vide, chargement, erreur (Réessayer) |
 | `/reclamations`           | tous   | liste paginée (10 par page) filtrable par statut (`?statut=...&page=...` dans l'URL) ; client : « Mes réclamations » ; agent : réclamations de ses services ou affectées (badge « vous ») ; admin : toutes, bouton « Nouvelles à classer » ; agents et admins : case **« À confirmer »** (`?aconfirmer=1`, envoie `toConfirm=true`, combinable avec le statut et la page) |
 | `/reclamations/nouvelle`  | CLIENT | titre, description, pièces jointes facultatives (pas de catégorie : le classement est fait ensuite) |
 | `/reclamations/:id`       | tous   | détail, historique, commentaires, pièces jointes et actions selon le rôle (voir ci-dessous) ; panneau « Classification » (IA) pour les agents et admins |
@@ -185,10 +186,31 @@ copier `frontend/.env.example` en `frontend/.env`.
 | `/403`, `*`               | —      | accès refusé, page introuvable |
 
 Le menu latéral s'adapte au rôle (sections Pilotage / Administration / Compte, repliable sur
-ordinateur, tiroir sur mobile) ; « Notifications » (tous) et « Statistiques » (admin) sont des
-emplacements réservés marqués « Bientôt », comme la cloche de l'en-tête (l'API des notifications
-existe depuis l'étape 8a, les pages arrivent à l'étape 8b ; stats-service à venir). L'en-tête porte le fil d'Ariane, le bouton de thème et le menu du compte
-(profil, déconnexion).
+ordinateur, tiroir sur mobile) ; « Statistiques » (admin) reste un emplacement réservé marqué
+« Bientôt » (stats-service à venir). L'en-tête porte le fil d'Ariane, la **cloche des
+notifications**, le bouton de thème et le menu du compte (profil, déconnexion).
+
+**Notifications (étape 8b)** — `src/notifications/`, `src/components/notifications/`,
+`src/pages/NotificationsPage.jsx`, API `src/api/notificationsApi.js` (les 4 endpoints de
+notification-service, aucun autre) :
+- **Cloche** : pastille du nombre de non lues (« 9+ » au-delà de 9), nom accessible
+  « Notifications, 3 non lues ». Compteur relu toutes les **30 s seulement quand l'onglet est
+  visible**, tout de suite au retour sur l'onglet, et après chaque marquage ; en cas d'échec le
+  délai double (60 s, 120 s… jusqu'à 5 min).
+- **Panneau** : 8 dernières notifications (icône selon le type, texte, date relative « il y a
+  5 min », pastille des non lues), clic = marquée comme lue + ouverture de la réclamation, « Tout
+  marquer comme lu », lien vers la page. Clavier : focus dans le panneau à l'ouverture, flèches
+  haut / bas, **Échap** referme et rend le focus à la cloche ; clic extérieur ou Tab hors du
+  panneau le ferment.
+- **Toasts** : à l'arrivée d'une notification pendant que l'application est ouverte (repérée par
+  son id, plus grand que le dernier connu) ; rien pour l'existant à l'ouverture ; **jamais plus
+  de 3** à la fois (au-delà de 3 arrivées d'un coup : un seul résumé « 5 nouvelles notifications »).
+- **Service indisponible** : cloche barrée « Notifications (service indisponible) », panneau et
+  page avec « Réessayer » ; le reste de l'application n'est pas bloqué (l'ouverture d'une
+  réclamation depuis une notification n'attend pas le marquage).
+- Limite : si, entre deux relectures (30 s), une notification arrive ET une autre est lue
+  ailleurs (autre onglet), le compteur ne monte pas et aucun toast n'est affiché ; la notification
+  apparaît quand même dans le panneau et la page.
 
 **Tableaux de bord** (`src/pages/DashboardPage.jsx`, données dans `src/dashboard/dashboardData.js`) —
 aucun endpoint dédié : un compte = `totalElements` d'une liste filtrée demandée avec `size=1`.
@@ -678,7 +700,8 @@ curl.exe -s -H "Authorization: Bearer $CA" -F "files=@$env:TEMP\faux.pdf" "$G/ap
 BF10 : notifications **dans l'application** (le cahier des charges cite aussi l'e-mail, non
 réalisé). Flux : claim-service publie un événement après chaque commit → RabbitMQ →
 notification-service calcule les destinataires et enregistre les notifications → le frontend les
-lit sous `/api/notifications` (pages à venir, étape 8b).
+lit sous `/api/notifications` (cloche, panneau et page `/notifications` du frontend, étape 8b :
+voir la section Frontend).
 
 ### Messages RabbitMQ (contrat claim-service → consommateurs)
 - Exchange **topic** durable `reclamations.claims`, une clé de routage par type :

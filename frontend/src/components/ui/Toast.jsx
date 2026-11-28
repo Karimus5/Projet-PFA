@@ -1,4 +1,4 @@
-import { CircleAlert, CircleCheck, Info, X } from 'lucide-react';
+import { Bell, CircleAlert, CircleCheck, Info, X } from 'lucide-react';
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 
 const ToastContext = createContext(null);
@@ -6,11 +6,13 @@ const ToastContext = createContext(null);
 /** Durée d'affichage des toasts de succès / d'information. Les erreurs restent jusqu'à fermeture. */
 export const TOAST_DURATION = 5000;
 const MAX_TOASTS = 4;
+export const MAX_NOTIFICATION_TOASTS = 3;
 
 const STYLES = {
   success: { Icon: CircleCheck, icon: 'text-success', bar: 'bg-success' },
   error: { Icon: CircleAlert, icon: 'text-danger', bar: 'bg-danger' },
   info: { Icon: Info, icon: 'text-info', bar: 'bg-info' },
+  notification: { Icon: Bell, icon: 'text-accent', bar: 'bg-accent' },
 };
 
 function ToastItem({ toast, onClose }) {
@@ -41,8 +43,10 @@ function ToastItem({ toast, onClose }) {
 
 /**
  * Retours d'action éphémères (« toasts ») en bas à droite, à la place des bandeaux.
- * useToast() → { success(text), error(text), info(text), dismissAll() }.
+ * useToast() → { success(text), error(text), info(text), notify(text), dismissAll() }.
  * Les erreurs restent affichées jusqu'à ce que l'utilisateur les ferme (temps de lecture).
+ * notify : arrivée d'une notification (discret, role="status") ; jamais plus de
+ * MAX_NOTIFICATION_TOASTS à la fois, les plus anciennes cèdent la place.
  */
 export function ToastProvider({ children }) {
   const [toasts, setToasts] = useState([]);
@@ -52,13 +56,24 @@ export function ToastProvider({ children }) {
   const push = useCallback((type, text) => {
     if (!text) return;
     const id = nextId.current++;
-    setToasts((list) => [...list.filter((t) => t.text !== text), { id, type, text }].slice(-MAX_TOASTS));
+    setToasts((list) => {
+      let next = [...list.filter((t) => t.text !== text), { id, type, text }];
+      if (type === 'notification') {
+        const extra = next.filter((t) => t.type === 'notification').length - MAX_NOTIFICATION_TOASTS;
+        if (extra > 0) {
+          const dropped = new Set(next.filter((t) => t.type === 'notification').slice(0, extra).map((t) => t.id));
+          next = next.filter((t) => !dropped.has(t.id));
+        }
+      }
+      return next.slice(-MAX_TOASTS);
+    });
   }, []);
 
   const api = useMemo(() => ({
     success: (text) => push('success', text),
     error: (text) => push('error', text),
     info: (text) => push('info', text),
+    notify: (text) => push('notification', text),
     dismissAll: () => setToasts([]),
   }), [push]);
 

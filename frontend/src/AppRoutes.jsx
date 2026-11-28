@@ -21,6 +21,7 @@ const ClaimDetailPage = lazy(() => import('./pages/ClaimDetailPage'));
 const ClaimsListPage = lazy(() => import('./pages/ClaimsListPage'));
 const DashboardPage = lazy(() => import('./pages/DashboardPage'));
 const NewClaimPage = lazy(() => import('./pages/NewClaimPage'));
+const NotificationsPage = lazy(() => import('./pages/NotificationsPage'));
 const ProfilePage = lazy(() => import('./pages/ProfilePage'));
 
 /**
@@ -46,6 +47,7 @@ export default function AppRoutes() {
           {/* Accueil = tableau de bord propre au rôle */}
           <Route index element={<DashboardPage />} />
           <Route path="profil" element={<ProfilePage />} />
+          <Route path="notifications" element={<NotificationsPage />} />
           <Route path="reclamations" element={<ClaimsListPage />} />
           <Route path="reclamations/:id" element={<ClaimDetailPage />} />
         </Route>
