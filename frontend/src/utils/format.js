@@ -25,3 +25,44 @@ export function formatSize(bytes) {
   if (bytes < 1024 * 1024) return `${number.format(bytes / 1024)} Ko`;
   return `${number.format(bytes / (1024 * 1024))} Mo`;
 }
+
+const MINUTE = 60 * 1000;
+const HOUR = 60 * MINUTE;
+const DAY = 24 * HOUR;
+
+/** Durée écoulée lisible : « moins d’une heure », « 5 heures », « 1 jour », « 3 jours », « 2 mois ». */
+export function formatDuration(fromIso, to = new Date()) {
+  const from = parse(fromIso);
+  if (!from) return '—';
+  const ms = Math.max(0, (to instanceof Date ? to : new Date(to)).getTime() - from.getTime());
+  if (ms < HOUR) return 'moins d’une heure';
+  if (ms < DAY) {
+    const h = Math.floor(ms / HOUR);
+    return `${h} heure${h > 1 ? 's' : ''}`;
+  }
+  const days = Math.floor(ms / DAY);
+  if (days < 60) return `${days} jour${days > 1 ? 's' : ''}`;
+  const months = Math.floor(days / 30);
+  return `${months} mois`;
+}
+
+const relativeFormatter = new Intl.RelativeTimeFormat('fr-FR', { numeric: 'auto' });
+
+/** Date relative courte : « il y a 5 minutes », « hier », « il y a 3 jours » (au-delà de 30 jours : date). */
+export function formatRelative(isoString, now = new Date()) {
+  const date = parse(isoString);
+  if (!date) return '—';
+  const diff = date.getTime() - now.getTime();
+  const abs = Math.abs(diff);
+  if (abs < MINUTE) return 'à l’instant';
+  if (abs < HOUR) return relativeFormatter.format(Math.round(diff / MINUTE), 'minute');
+  if (abs < DAY) return relativeFormatter.format(Math.round(diff / HOUR), 'hour');
+  if (abs < 30 * DAY) return relativeFormatter.format(Math.round(diff / DAY), 'day');
+  return formatDate(isoString);
+}
+
+/** Taux (0..1) en pourcentage lisible, une décimale : 0.875 → « 87,5 % » ; null → « — ». */
+export function formatRate(value) {
+  if (value == null || Number.isNaN(Number(value))) return '—';
+  return `${new Intl.NumberFormat('fr-FR', { maximumFractionDigits: 1 }).format(Number(value) * 100)} %`;
+}

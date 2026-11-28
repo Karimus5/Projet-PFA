@@ -16,17 +16,11 @@ export function ProtectedRoute({ roles }) {
   return <Outlet />;
 }
 
-/** Pages de connexion / inscription : un utilisateur déjà connecté est renvoyé vers son profil. */
+/** Pages de connexion / inscription : un utilisateur déjà connecté est renvoyé vers son tableau de bord. */
 export function GuestOnlyRoute() {
   const { user, loading } = useAuth();
   if (loading) return <PageLoader />;
-  if (user) return <Navigate to="/profil" replace />;
+  if (user) return <Navigate to="/" replace />;
   return <Outlet />;
 }
 
-/** Racine du site : profil si connecté, sinon connexion. */
-export function HomeRedirect() {
-  const { user, loading } = useAuth();
-  if (loading) return <PageLoader />;
-  return <Navigate to={user ? '/profil' : '/connexion'} replace />;
-}

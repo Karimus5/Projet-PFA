@@ -34,6 +34,19 @@ server:
     max-swallow-size: 30MB
 
 claims:
+  # --- Événements vers RabbitMQ (BF10, étape 8a) ------------------------------------------------
+  # Après chaque commit, un message JSON (ClaimEventMessage : identifiants, titre, statuts, rôle de
+  # l'auteur, date ; rien d'autre) est publié sur l'exchange topic ci-dessous, clé claim.<type>
+  # (claim.created, claim.status-changed, claim.assigned, claim.public-comment-added…).
+  # Connexion : spring.rabbitmq.* dans application.yml (partagé).
+  # Envoi HORS du fil de la requête : broker arrêté → simple avertissement dans les logs, la
+  # réclamation est enregistrée normalement (l'événement, lui, est perdu).
+  events:
+    rabbitmq:
+      enabled: true
+      exchange: reclamations.claims
+      # Événements en attente d'envoi au maximum (au-delà : abandonnés, avec un log).
+      queue-capacity: 1000
   attachments:
     # Dossier de stockage des pièces jointes, HORS du dépôt Git (créé au besoin).
     storage-dir: ${CLAIMS_STORAGE_DIR:${user.home}/reclamations-data/attachments}
@@ -71,3 +84,9 @@ resilience4j:
         automatic-transition-from-open-to-half-open-enabled: false
         # L'état du disjoncteur ne doit pas rendre claim-service « DOWN » dans /actuator/health.
         register-health-indicator: false
+
+# Le broker est FACULTATIF pour claim-service : son état ne doit pas le rendre « DOWN ».
+management:
+  health:
+    rabbit:
+      enabled: false

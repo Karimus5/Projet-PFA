@@ -1,6 +1,9 @@
 package ma.emsi.reclamations.claim.event;
 
-/** Types d'événements métier destinés aux futurs notification-service (BF10) et stats-service (BF24-25). */
+/**
+ * Types d'événements métier, destinés à notification-service (BF10) et au futur stats-service
+ * (BF24-25). Clé de routage RabbitMQ : {@link ClaimEventMessage#routingKey(ClaimEventType)}.
+ */
 public enum ClaimEventType {
     /** Réclamation soumise par un client. */
     CREATED,

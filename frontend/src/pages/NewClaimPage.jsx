@@ -1,3 +1,4 @@
+import { ArrowLeft, Send } from 'lucide-react';
 import { useState } from 'react';
 import { Link, useNavigate } from 'react-router';
 import { claimsApi } from '../api/claimsApi';
@@ -73,9 +74,12 @@ export default function NewClaimPage() {
   return (
     <div className="mx-auto max-w-2xl space-y-6">
       <div>
-        <Link to="/reclamations" className="text-sm text-indigo-700 dark:text-indigo-300 hover:underline">← Mes réclamations</Link>
-        <h1 className="mt-2 text-2xl font-semibold text-slate-900 dark:text-slate-100">Nouvelle réclamation</h1>
-        <p className="mt-1 text-sm text-slate-600 dark:text-slate-400">
+        <Link to="/reclamations" className="inline-flex items-center gap-1.5 text-sm text-fg-muted hover:text-fg">
+          <ArrowLeft aria-hidden="true" className="size-4" />
+          Mes réclamations
+        </Link>
+        <h1 className="mt-3 text-2xl font-semibold tracking-tight text-fg">Nouvelle réclamation</h1>
+        <p className="mt-1 text-sm text-fg-muted">
           Décrivez votre problème : votre réclamation sera classée puis transmise au service concerné.
         </p>
       </div>
@@ -109,10 +113,10 @@ export default function NewClaimPage() {
           errors={fileErrors}
           disabled={saving}
         />
-        <div className="flex justify-end gap-2">
+        <div className="flex flex-col-reverse gap-2 border-t border-line pt-5 sm:flex-row sm:justify-end">
           <Link to="/reclamations" className="btn-secondary">Annuler</Link>
           <button type="submit" className="btn-primary" disabled={saving || fileErrors.length > 0}>
-            {saving && <Spinner className="h-4 w-4" />}
+            {saving ? <Spinner className="h-4 w-4" /> : <Send aria-hidden="true" />}
             Soumettre la réclamation
           </button>
         </div>

@@ -17,6 +17,10 @@ spring:
               uri: lb://claim-service
               predicates:
                 - Path=/api/claims/**
+            - id: notification-service
+              uri: lb://notification-service
+              predicates:
+                - Path=/api/notifications/**
             - id: stats-service
               uri: lb://stats-service
               predicates:
@@ -81,6 +85,9 @@ gateway:
         roles: [AGENT, ADMIN]
       - path: /api/claims/services/**
         roles: [AGENT, ADMIN]
+      # notification-service (/api/notifications/**) : aucune règle de rôle, les trois rôles y ont
+      # accès ; le jeton valide suffit (règle par défaut) et le service ne renvoie que les
+      # notifications de l'appelant (X-User-Id).
       # Règles prévues pour les prochains services (décommenter au moment de leur création) :
       # - path: /api/stats/**
       #   roles: [AGENT, ADMIN]

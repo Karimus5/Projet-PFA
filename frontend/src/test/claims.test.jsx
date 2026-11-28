@@ -411,14 +411,43 @@ describe('Référentiels (admin)', () => {
         body: { status: 409, message: "Ce service traite encore des catégories : réaffectez-les d'abord" },
       },
     });
-    vi.spyOn(window, 'confirm').mockReturnValue(true);
+    const confirmSpy = vi.spyOn(window, 'confirm');
     const user = userEvent.setup();
     renderApp('/admin/referentiels');
 
     await user.click(await screen.findByRole('button', { name: 'Supprimer le service Facturation' }));
+    // Modale accessible à la place de window.confirm.
+    const dialog = screen.getByRole('alertdialog', { name: 'Supprimer le service « Facturation » ?' });
+    await user.click(within(dialog).getByRole('button', { name: 'Supprimer' }));
+    expect(confirmSpy).not.toHaveBeenCalled();
 
     expect(await screen.findByText(
       "Action impossible : Ce service traite encore des catégories : réaffectez-les d'abord",
     )).toBeInTheDocument();
+  });
+
+  it('annuler la modale (Échap) ne supprime rien et rend le focus au bouton', async () => {
+    tokenStorage.set('jeton-admin');
+    const fetchMock = mockApi({
+      ...me(ADMIN),
+      ...REFERENCE_HANDLERS,
+      'GET /api/auth/admin/users': { status: 200, body: [ADMIN] },
+    });
+    const user = userEvent.setup();
+    renderApp('/admin/referentiels');
+
+    const button = await screen.findByRole('button', { name: 'Supprimer la catégorie Facturation' });
+    await user.click(button);
+    const dialog = screen.getByRole('alertdialog');
+    // Focus initial sur « Annuler » (action destructrice jamais validée par réflexe) et piégé dans la modale.
+    expect(within(dialog).getByRole('button', { name: 'Annuler' })).toHaveFocus();
+    await user.tab();
+    await user.tab();
+    expect(dialog).toContainElement(document.activeElement);
+
+    await user.keyboard('{Escape}');
+    expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument();
+    expect(button).toHaveFocus();
+    expect(callsTo(fetchMock, 'DELETE', '/api/claims/admin/categories/1')).toHaveLength(0);
   });
 });

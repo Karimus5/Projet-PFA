@@ -1,9 +1,12 @@
+import { KeyRound, UserRound } from 'lucide-react';
 import { useState } from 'react';
 import { authApi } from '../api/authApi';
 import { useAuth } from '../auth/AuthContext';
 import Alert from '../components/Alert';
 import FormField from '../components/FormField';
 import { Spinner } from '../components/PageLoader';
+import Avatar from '../components/ui/Avatar';
+import { useToast } from '../components/ui/Toast';
 import { ROLE_LABELS } from '../config';
 import { formatDate } from '../utils/format';
 import { compact, validateName, validatePassword } from '../utils/validation';
@@ -15,13 +18,19 @@ export default function ProfilePage() {
   return (
     <div className="space-y-6">
       <div>
-        <h1 className="text-2xl font-semibold text-slate-900 dark:text-slate-100">Mon profil</h1>
-        <p className="mt-1 text-sm text-slate-600 dark:text-slate-400">Consultez et modifiez vos informations personnelles.</p>
+        <h1 className="text-2xl font-semibold tracking-tight text-fg">Mon profil</h1>
+        <p className="mt-1 text-sm text-fg-muted">Consultez et modifiez vos informations personnelles.</p>
       </div>
 
       <section className="card" aria-labelledby="infos-titre">
-        <h2 id="infos-titre" className="text-lg font-medium text-slate-900 dark:text-slate-100">Informations du compte</h2>
-        <dl className="mt-4 grid gap-4 sm:grid-cols-2">
+        <div className="flex items-center gap-4">
+          <Avatar name={user.name} tone="SELF" size="lg" />
+          <div className="min-w-0">
+            <h2 id="infos-titre" className="card-title">Informations du compte</h2>
+            <p className="truncate text-sm text-fg-muted">{user.email}</p>
+          </div>
+        </div>
+        <dl className="mt-5 grid gap-4 border-t border-line pt-5 sm:grid-cols-2 lg:grid-cols-4">
           <Info label="Nom" value={user.name} />
           <Info label="Email" value={user.email} />
           <Info label="Rôle" value={ROLE_LABELS[user.role] ?? user.role} />
@@ -40,14 +49,15 @@ export default function ProfilePage() {
 function Info({ label, value }) {
   return (
     <div>
-      <dt className="text-xs font-medium uppercase tracking-wide text-slate-500 dark:text-slate-400">{label}</dt>
-      <dd className="mt-1 text-sm text-slate-900 dark:text-slate-100">{value}</dd>
+      <dt className="eyebrow">{label}</dt>
+      <dd className="mt-1 text-sm text-fg">{value}</dd>
     </div>
   );
 }
 
 function NameForm() {
   const { user, updateUser } = useAuth();
+  const toast = useToast();
   const [name, setName] = useState(user.name);
   const [fieldErrors, setFieldErrors] = useState({});
   const [message, setMessage] = useState(null);
@@ -64,7 +74,7 @@ function NameForm() {
     try {
       const updated = await authApi.updateMe({ name: name.trim() });
       updateUser(updated);
-      setMessage({ type: 'success', text: 'Votre nom a été mis à jour.' });
+      toast.success('Votre nom a été mis à jour.');
     } catch (err) {
       setFieldErrors(err.fieldErrors ?? {});
       setMessage({ type: 'error', text: err.message });
@@ -75,7 +85,7 @@ function NameForm() {
 
   return (
     <section className="card" aria-labelledby="nom-titre">
-      <h2 id="nom-titre" className="text-lg font-medium text-slate-900 dark:text-slate-100">Modifier mon nom</h2>
+      <h2 id="nom-titre" className="card-title flex items-center gap-2"><UserRound aria-hidden="true" className="size-4 text-fg-subtle" />Modifier mon nom</h2>
       <form className="mt-4 space-y-4" onSubmit={handleSubmit} noValidate>
         {message && <Alert type={message.type}>{message.text}</Alert>}
         <FormField id="profil-nom" label="Nom complet" autoComplete="name" value={name}
@@ -91,6 +101,7 @@ function NameForm() {
 
 function PasswordForm() {
   const { updateUser } = useAuth();
+  const toast = useToast();
   const empty = { currentPassword: '', newPassword: '', confirm: '' };
   const [form, setForm] = useState(empty);
   const [fieldErrors, setFieldErrors] = useState({});
@@ -118,7 +129,7 @@ function PasswordForm() {
       });
       updateUser(updated);
       setForm(empty);
-      setMessage({ type: 'success', text: 'Votre mot de passe a été modifié.' });
+      toast.success('Votre mot de passe a été modifié.');
     } catch (err) {
       setFieldErrors(err.fieldErrors ?? {});
       setMessage({ type: 'error', text: err.message });
@@ -129,7 +140,7 @@ function PasswordForm() {
 
   return (
     <section className="card" aria-labelledby="mdp-titre">
-      <h2 id="mdp-titre" className="text-lg font-medium text-slate-900 dark:text-slate-100">Changer mon mot de passe</h2>
+      <h2 id="mdp-titre" className="card-title flex items-center gap-2"><KeyRound aria-hidden="true" className="size-4 text-fg-subtle" />Changer mon mot de passe</h2>
       <form className="mt-4 space-y-4" onSubmit={handleSubmit} noValidate>
         {message && <Alert type={message.type}>{message.text}</Alert>}
         <FormField id="currentPassword" label="Mot de passe actuel" type="password" autoComplete="current-password"

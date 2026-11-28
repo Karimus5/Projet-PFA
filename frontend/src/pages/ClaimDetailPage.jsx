@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useState } from 'react';
+import { ArrowLeft, CalendarClock, FileText, History, Info as InfoIcon, RefreshCw } from 'lucide-react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { Link, useLocation, useParams } from 'react-router';
 import { claimsApi } from '../api/claimsApi';
 import { useAuth } from '../auth/AuthContext';
@@ -10,31 +11,61 @@ import {
 } from '../claims/claimRules';
 import { canReviewAiClassification, isAiClassified } from '../claims/aiRules';
 import { describeError } from '../claims/errors';
+import { ageOf } from '../claims/lifecycle';
 import Alert from '../components/Alert';
-import PageLoader from '../components/PageLoader';
 import AiBadge from '../components/claims/AiBadge';
 import AiClassificationPanel from '../components/claims/AiClassificationPanel';
 import AssignmentPanel from '../components/claims/AssignmentPanel';
 import AttachmentsSection from '../components/claims/AttachmentsSection';
+import ClaimLifecycle from '../components/claims/ClaimLifecycle';
 import ClassificationPanel from '../components/claims/ClassificationPanel';
 import CommentsSection from '../components/claims/CommentsSection';
 import ComplementForm from '../components/claims/ComplementForm';
 import HistoryTimeline from '../components/claims/HistoryTimeline';
 import StatusActions from '../components/claims/StatusActions';
 import StatusBadge from '../components/claims/StatusBadge';
-import { formatDateTime } from '../utils/format';
+import { Skeleton, SkeletonRegion } from '../components/ui/Skeleton';
+import { EmptyState, ErrorState } from '../components/ui/States';
+import { useToast } from '../components/ui/Toast';
+import { claimRef } from '../navigation';
+import { formatDateTime, formatDuration } from '../utils/format';
 
 /** Une réponse est un ClaimDetail complet (statut, classement, affectation, complément). */
 const isClaimDetail = (value) => value && typeof value === 'object' && Array.isArray(value.history);
 
+function DetailSkeleton() {
+  return (
+    <SkeletonRegion label="Chargement de la réclamation…" className="space-y-6">
+      <div className="space-y-3">
+        <Skeleton className="h-3 w-40" />
+        <Skeleton className="h-8 w-96 max-w-full" />
+        <Skeleton className="h-4 w-64 max-w-full" />
+      </div>
+      <Skeleton className="h-28" />
+      <div className="grid gap-6 lg:grid-cols-3">
+        <div className="space-y-6 lg:col-span-2">
+          <Skeleton className="h-40" />
+          <Skeleton className="h-56" />
+        </div>
+        <div className="space-y-6">
+          <Skeleton className="h-36" />
+          <Skeleton className="h-64" />
+        </div>
+      </div>
+    </SkeletonRegion>
+  );
+}
+
 /**
  * Détail d'une réclamation (BF8) pour les trois rôles. Les panneaux d'action ne sont affichés
  * que si le rôle et le statut le permettent (claimRules.js) ; le serveur revérifie tout.
+ * Retours d'action : toasts (succès / erreur), jamais de bandeau ni de fenêtre du navigateur.
  */
 export default function ClaimDetailPage() {
   const { id } = useParams();
   const { user } = useAuth();
   const location = useLocation();
+  const toast = useToast();
   const staff = user.role !== 'CLIENT';
   const validId = /^\d+$/.test(id ?? '');
 
@@ -42,8 +73,17 @@ export default function ClaimDetailPage() {
   const [loading, setLoading] = useState(true);
   const [notFound, setNotFound] = useState(!validId);
   const [loadError, setLoadError] = useState(null);
-  const [feedback, setFeedback] = useState(location.state?.notice ?? null);
   const [references, setReferences] = useState({ categories: [], services: [], error: null });
+
+  // Message transmis par la page précédente (ex. « Réclamation n° 42 enregistrée ») : affiché une fois.
+  const shownNotice = useRef(null);
+  useEffect(() => {
+    const notice = location.state?.notice;
+    if (notice && shownNotice.current !== location.key) {
+      shownNotice.current = location.key;
+      toast[notice.type === 'error' ? 'error' : 'success'](notice.text);
+    }
+  }, [location, toast]);
 
   const reload = useCallback(async () => {
     if (!validId) return;
@@ -76,48 +116,47 @@ export default function ClaimDetailPage() {
   }, [staff]);
 
   /**
-   * Exécute une action et gère le retour de façon uniforme : succès → réclamation mise à jour ;
-   * échec → message en français, et rechargement si l'état a pu changer (409) ou si la
+   * Exécute une action et gère le retour de façon uniforme : succès → réclamation mise à jour + toast ;
+   * échec → toast d'erreur en français, et rechargement si l'état a pu changer (409) ou si la
    * réclamation n'est plus visible (404). Renvoie l'erreur (pour les erreurs par champ) ou null.
    */
   const perform = useCallback(
     async (action, successText) => {
-      setFeedback(null);
       try {
         const result = await action();
         if (isClaimDetail(result)) setClaim(result);
         else await reload();
-        setFeedback({ type: 'success', text: successText });
+        toast.success(successText);
         return null;
       } catch (err) {
-        setFeedback({ type: 'error', text: describeError(err) });
+        toast.error(describeError(err));
         if (err.status === 409 || err.status === 404) await reload();
         return err;
       }
     },
-    [reload],
+    [reload, toast],
   );
 
-  if (loading && validId) return <PageLoader label="Chargement de la réclamation…" />;
+  if (loading && validId) return <DetailSkeleton />;
 
   if (notFound) {
     return (
-      <div className="mx-auto max-w-lg py-12 text-center">
-        <h1 className="text-2xl font-semibold text-slate-900 dark:text-slate-100">Réclamation introuvable</h1>
-        <p className="mt-2 text-slate-600 dark:text-slate-400">
+      <div className="rounded-lg border border-line bg-surface shadow-card">
+        <EmptyState
+          title="Réclamation introuvable"
+          action={<Link to="/reclamations" className="btn-primary"><ArrowLeft aria-hidden="true" />Retour à la liste</Link>}
+        >
           Cette réclamation n’existe pas ou vous n’y avez pas accès.
-        </p>
-        {feedback?.type === 'success' && <p className="mt-2 text-sm text-slate-500 dark:text-slate-400">{feedback.text}</p>}
-        <Link to="/reclamations" className="btn-primary mt-6">Retour à la liste</Link>
+        </EmptyState>
+        <h1 className="sr-only">Réclamation introuvable</h1>
       </div>
     );
   }
 
   if (loadError) {
     return (
-      <div className="space-y-4">
-        <Alert type="error">{loadError}</Alert>
-        <button type="button" className="btn-secondary" onClick={reload}>Réessayer</button>
+      <div className="rounded-lg border border-line bg-surface shadow-card">
+        <ErrorState title="Impossible de charger la réclamation" message={loadError} onRetry={reload} />
       </div>
     );
   }
@@ -128,32 +167,52 @@ export default function ClaimDetailPage() {
   const aiReview = canReviewAiClassification(claim, user);
   const showClassification = staff && !aiReview && (canClassifyNew(claim, user) || canCorrectClassification(claim, user));
   const showAssignment = canAssign(claim, user);
+  const age = ageOf(claim);
 
   return (
     <div className="space-y-6">
+      {/* En-tête */}
       <div>
-        <Link to="/reclamations" className="text-sm text-indigo-700 dark:text-indigo-300 hover:underline">← Retour à la liste</Link>
-        <div className="mt-2 flex flex-wrap items-center gap-3">
-          <h1 className="text-2xl font-semibold text-slate-900 dark:text-slate-100">{claim.title}</h1>
-          <StatusBadge status={claim.status} />
+        <Link to="/reclamations" className="inline-flex items-center gap-1.5 text-sm text-fg-muted hover:text-fg">
+          <ArrowLeft aria-hidden="true" className="size-4" />
+          Retour à la liste
+        </Link>
+        <div className="mt-3 flex flex-wrap items-start justify-between gap-4">
+          <div className="min-w-0">
+            <p className="font-mono text-xs font-medium tracking-wider text-fg-subtle">{claimRef(claim.id)}</p>
+            <h1 className="mt-1 text-2xl font-semibold tracking-tight text-fg sm:text-[1.75rem]">{claim.title}</h1>
+          </div>
+          <div className="flex items-center gap-2">
+            {!staff && isAiClassified(claim) && <AiBadge variant="long" />}
+            <StatusBadge status={claim.status} size="lg" />
+          </div>
         </div>
-        <p className="mt-1 text-sm text-slate-500 dark:text-slate-400">
-          Réclamation n° {claim.id} · créée le {formatDateTime(claim.createdAt)} · mise à jour le{' '}
-          {formatDateTime(claim.updatedAt)}
+        <p className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-1 text-sm text-fg-muted">
+          <span className="inline-flex items-center gap-1.5">
+            <CalendarClock aria-hidden="true" className="size-4 text-fg-subtle" />
+            <span>
+              {age.label} <strong className="font-semibold text-fg">{formatDuration(age.from, age.to)}</strong>
+            </span>
+          </span>
+          <span>Réclamation n° {claim.id} · créée le {formatDateTime(claim.createdAt)}</span>
+          <span>Mise à jour le {formatDateTime(claim.updatedAt)}</span>
         </p>
       </div>
 
-      {feedback && (
-        <Alert type={feedback.type} onClose={() => setFeedback(null)}>
-          {feedback.text}
-        </Alert>
-      )}
+      {/* Cycle de vie */}
+      <section aria-labelledby="cycle-titre" className="card">
+        <h2 id="cycle-titre" className="eyebrow mb-5">Cycle de vie</h2>
+        <ClaimLifecycle claim={claim} />
+      </section>
 
-      <div className="grid gap-6 lg:grid-cols-3">
-        <div className="space-y-6 lg:col-span-2">
+      <div className="grid grid-cols-1 gap-6 lg:grid-cols-3">
+        <div className="min-w-0 space-y-6 lg:col-span-2">
           <section className="card" aria-labelledby="description-titre">
-            <h2 id="description-titre" className="text-lg font-medium text-slate-900 dark:text-slate-100">Description</h2>
-            <p className="mt-2 whitespace-pre-line text-sm text-slate-800 dark:text-slate-200">{claim.description}</p>
+            <h2 id="description-titre" className="card-title flex items-center gap-2">
+              <FileText aria-hidden="true" className="size-4 text-fg-subtle" />
+              Description
+            </h2>
+            <p className="mt-3 whitespace-pre-line text-[0.9375rem] leading-relaxed text-fg">{claim.description}</p>
             {canAddComplement(claim, user) && <ComplementForm key={panelKey} claimId={claim.id} onPerform={perform} />}
           </section>
 
@@ -161,10 +220,13 @@ export default function ClaimDetailPage() {
           <AttachmentsSection claim={claim} onPerform={perform} />
         </div>
 
-        <div className="space-y-6">
+        <div className="min-w-0 space-y-6">
           <section className="card" aria-labelledby="infos-titre">
-            <h2 id="infos-titre" className="text-lg font-medium text-slate-900 dark:text-slate-100">Informations</h2>
-            <dl className="mt-3 space-y-2 text-sm">
+            <h2 id="infos-titre" className="card-title flex items-center gap-2">
+              <InfoIcon aria-hidden="true" className="size-4 text-fg-subtle" />
+              Informations
+            </h2>
+            <dl className="mt-3 divide-y divide-line text-sm">
               <Info label="Catégorie" value={claim.category?.name ?? 'Non classée'} />
               <Info label="Service" value={claim.service?.name ?? 'Non attribué'} />
               {staff && (
@@ -175,12 +237,6 @@ export default function ClaimDetailPage() {
               )}
               {staff && <Info label="Client" value={claim.clientEmail} />}
             </dl>
-            {/* Client : seulement un badge, jamais la confiance ni la version du modèle. */}
-            {!staff && isAiClassified(claim) && (
-              <div className="mt-3">
-                <AiBadge variant="long" />
-              </div>
-            )}
           </section>
 
           {staff && (
@@ -214,8 +270,16 @@ export default function ClaimDetailPage() {
           )}
 
           <section className="card" aria-labelledby="historique-titre">
-            <h2 id="historique-titre" className="text-lg font-medium text-slate-900 dark:text-slate-100">Historique</h2>
-            <div className="mt-3">
+            <div className="flex items-center justify-between gap-2">
+              <h2 id="historique-titre" className="card-title flex items-center gap-2">
+                <History aria-hidden="true" className="size-4 text-fg-subtle" />
+                Historique
+              </h2>
+              <button type="button" className="btn-ghost btn-sm" onClick={reload} aria-label="Actualiser la réclamation" title="Actualiser">
+                <RefreshCw aria-hidden="true" />
+              </button>
+            </div>
+            <div className="mt-4">
               <HistoryTimeline history={claim.history} currentUser={user} />
             </div>
           </section>
@@ -227,9 +291,9 @@ export default function ClaimDetailPage() {
 
 function Info({ label, value }) {
   return (
-    <div className="flex justify-between gap-3">
-      <dt className="text-slate-500 dark:text-slate-400">{label}</dt>
-      <dd className="text-right font-medium text-slate-800 dark:text-slate-200">{value}</dd>
+    <div className="flex justify-between gap-3 py-2.5 first:pt-0 last:pb-0">
+      <dt className="text-fg-muted">{label}</dt>
+      <dd className="min-w-0 break-words text-right font-medium text-fg">{value}</dd>
     </div>
   );
 }

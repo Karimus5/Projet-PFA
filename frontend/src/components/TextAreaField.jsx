@@ -3,12 +3,12 @@ export default function TextAreaField({ id, label, error, hint, maxLength, value
   const messageId = error ? `${id}-erreur` : hint ? `${id}-aide` : undefined;
   return (
     <div className={className}>
-      <div className="mb-1 flex items-baseline justify-between gap-2">
-        <label htmlFor={id} className="block text-sm font-medium text-slate-700 dark:text-slate-300">
+      <div className="flex items-baseline justify-between gap-2">
+        <label htmlFor={id} className="label">
           {label}
         </label>
         {maxLength && (
-          <span className={`text-xs ${value.length > maxLength ? 'text-red-600 dark:text-red-400' : 'text-slate-400 dark:text-slate-500'}`}>
+          <span className={`font-mono text-xs tabular-nums ${value.length > maxLength ? 'text-danger' : 'text-fg-subtle'}`}>
             {value.length} / {maxLength}
           </span>
         )}
@@ -24,11 +24,11 @@ export default function TextAreaField({ id, label, error, hint, maxLength, value
         {...props}
       />
       {error ? (
-        <p id={messageId} className="mt-1 text-sm text-red-600 dark:text-red-400">
+        <p id={messageId} className="mt-1.5 text-sm text-danger">
           {error}
         </p>
       ) : hint ? (
-        <p id={messageId} className="mt-1 text-xs text-slate-500 dark:text-slate-400">
+        <p id={messageId} className="mt-1.5 text-xs text-fg-subtle">
           {hint}
         </p>
       ) : null}

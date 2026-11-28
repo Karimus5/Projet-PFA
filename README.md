@@ -6,9 +6,12 @@ Cahier des charges : [`docs/cahier-des-charges.pdf`](docs/cahier-des-charges.pdf
 **État actuel :** `config-server` (8888), `discovery-service` / Eureka (8761), `api-gateway` (8080),
 `auth-service` (8081, PostgreSQL `auth_db`), `claim-service` (8082, PostgreSQL `claim_db` :
 réclamations, statuts, commentaires, affectations, pièces jointes — classement manuel, l'IA viendra
-plus tard) et le **frontend React** (5173 : connexion, inscription, profil, gestion des utilisateurs).
+plus tard) et le **frontend React** (5173 : tableaux de bord par rôle, réclamations, administration).
 Module IA (`ai-classifier-service/`, FastAPI, port 8000, localhost uniquement) : classement
 automatique des nouvelles réclamations par claim-service, avec repli vers le classement manuel.
+`notification-service` (8083, PostgreSQL `notification_db`) : notifications dans l'application
+(BF10), alimentées par les événements que claim-service publie dans **RabbitMQ** (les pages
+Notifications du frontend viendront à l'étape 8b).
 
 **Mode d'exécution :** l'application s'exécute en local. Docker Compose ne lance que les bases de
 données et le broker de messages ; les services tournent directement avec Maven (et plus tard
@@ -16,7 +19,7 @@ Python et Node), sans conteneur.
 
 ## Prérequis (Windows)
 - JDK 17 ou plus récent (testé avec JDK 25), avec `JAVA_HOME` pointant dessus.
-- Docker Desktop (uniquement pour PostgreSQL).
+- Docker Desktop (uniquement pour PostgreSQL et RabbitMQ).
 - Maven n'est pas nécessaire : le projet fournit le wrapper `mvnw.cmd`.
 - Node.js ≥ 22.12 et npm (testé avec Node 22.20 / npm 10.9) pour le frontend.
 - Python 3.12 (testé avec 3.12.10, lanceur `py`) pour le module IA.
@@ -48,6 +51,9 @@ notepad .env
 | `AI_SERVICE_API_KEY` | clé partagée service IA ↔ claim-service (≥ 16 caractères). **Obligatoire pour le service IA** (refuse de démarrer sans) ; absente côté claim-service → classement automatique désactivé |
 | `AI_SERVICE_URL` | facultatif : URL du service IA vue par claim-service (défaut `http://localhost:8000`) |
 | `AI_SERVICE_HOST`, `AI_SERVICE_PORT` | facultatifs : écoute du service IA (défaut `127.0.0.1` et `8000`) |
+| `RABBITMQ_USER`, `RABBITMQ_PASSWORD` | **obligatoires pour Docker Compose** : compte RabbitMQ créé au 1er démarrage du conteneur, utilisé aussi par claim-service et notification-service |
+| `RABBITMQ_PORT`, `RABBITMQ_MANAGEMENT_PORT` | ports publiés (5672 pour AMQP, 15672 pour l'interface de gestion) |
+| `RABBITMQ_HOST` | facultatif : hôte du broker vu par les services (défaut `localhost`) |
 
 Générer un `JWT_SECRET` aléatoire (à coller dans `.env`) :
 ```powershell
@@ -64,19 +70,23 @@ Format du fichier : `CLE=valeur`, sans guillemets ni espaces autour de `=`, sans
 ```powershell
 .\mvnw.cmd clean verify
 ```
-Les tests n'ont besoin ni de Docker ni des autres services (H2 en mémoire pour auth-service et
-claim-service ; les en-têtes de la gateway sont simulés dans les tests de claim-service).
+Les tests n'ont besoin ni de Docker ni des autres services (H2 en mémoire pour auth-service,
+claim-service et notification-service ; les en-têtes de la gateway sont simulés). Aucun test ne
+contacte RabbitMQ : la publication est désactivée ou dirigée vers un port fermé, et l'écoute de
+notification-service ne démarre pas (sauf dans le test « broker arrêté », vers un port fermé).
 Frontend : `cd frontend; npm test; npm run build`.
 Module IA : `cd ai-classifier-service; .\venv\Scripts\python.exe -m pytest` (voir plus bas).
 
 ## Lancer la plateforme (dans cet ordre)
 Attendre que chaque service affiche `Started ...Application` avant de lancer le suivant.
 
-**0 — PostgreSQL** (Docker Compose)
+**0 — PostgreSQL et RabbitMQ** (Docker Compose ; `RABBITMQ_USER` / `RABBITMQ_PASSWORD` requis
+dans `.env`, voir [RabbitMQ](#rabbitmq-docker-compose))
 ```powershell
-docker compose up -d postgres
-docker compose ps               # STATUS : healthy
+docker compose up -d postgres rabbitmq
+docker compose ps               # STATUS : healthy (RabbitMQ met ~15 s)
 ```
+Interface de gestion RabbitMQ : http://localhost:15672 (identifiants du `.env`).
 
 **Terminal 1 — Config Server**
 ```powershell
@@ -112,7 +122,18 @@ Vérifier : http://localhost:8082/actuator/health → `{"status":"UP"}` (vérifi
 uniquement : en dehors de ce test, on passe toujours par la gateway). Flyway crée le schéma et les
 catégories / services d'exemple ; `CLAIM-SERVICE` apparaît dans Eureka en ~30 s.
 
-**Terminal 6 — Service IA** (`AI_SERVICE_API_KEY` requise dans `.env` ; modèle déjà entraîné et
+**Terminal 6 — notification-service** (PostgreSQL avec la base `notification_db` : voir
+[PostgreSQL](#postgresql-docker-compose) si votre volume existait avant cette étape ; RabbitMQ)
+```powershell
+.\mvnw.cmd -pl notification-service spring-boot:run
+```
+Vérifier : http://localhost:8083/actuator/health → `{"status":"UP"}` (vérification locale
+uniquement ; `DOWN` tant que RabbitMQ est arrêté). Au démarrage, le service déclare dans RabbitMQ
+sa file `notification-service.claim-events` et la dead letter (onglet *Queues* de l'interface de
+gestion). `NOTIFICATION-SERVICE` apparaît dans Eureka en ~30 s. Il peut démarrer avant RabbitMQ :
+il retente la connexion toutes les 5 s.
+
+**Terminal 7 — Service IA** (`AI_SERVICE_API_KEY` requise dans `.env` ; modèle déjà entraîné et
 versionné). Peut être lancé avant ou après claim-service : s'il est absent, les réclamations restent
 simplement en `NEW` (classement manuel).
 ```powershell
@@ -124,10 +145,10 @@ documentation OpenAPI : http://127.0.0.1:8000/docs. Le service n'écoute que sur
 n'est pas routé par la gateway.
 
 Depuis IntelliJ : lancer `ConfigServerApplication`, `DiscoveryServiceApplication`,
-`ApiGatewayApplication`, `AuthServiceApplication` puis `ClaimServiceApplication` (répertoire de
-travail = racine du projet).
+`ApiGatewayApplication`, `AuthServiceApplication`, `ClaimServiceApplication` puis
+`NotificationServiceApplication` (répertoire de travail = racine du projet).
 
-**Terminal 7 — Frontend React** (une fois la gateway et auth-service démarrés)
+**Terminal 8 — Frontend React** (une fois la gateway et auth-service démarrés)
 ```powershell
 cd frontend
 npm install        # la première fois seulement
@@ -152,7 +173,8 @@ copier `frontend/.env.example` en `frontend/.env`.
 
 | Route                     | Rôles  | Contenu |
 |---------------------------|--------|---------|
-| `/connexion`, `/inscription` | public | validation côté client (email valide, mot de passe de 8 caractères minimum) |
+| `/connexion`, `/inscription` | public | écran partagé (visuel du cycle de vie sur grand écran) ; validation côté client (email valide, mot de passe de 8 caractères minimum) |
+| `/`                       | tous   | **tableau de bord propre au rôle** (voir ci-dessous) ; page d'arrivée après connexion |
 | `/profil`                 | tous   | modifier son nom, changer son mot de passe en saisissant l'ancien |
 | `/reclamations`           | tous   | liste paginée (10 par page) filtrable par statut (`?statut=...&page=...` dans l'URL) ; client : « Mes réclamations » ; agent : réclamations de ses services ou affectées (badge « vous ») ; admin : toutes, bouton « Nouvelles à classer » ; agents et admins : case **« À confirmer »** (`?aconfirmer=1`, envoie `toConfirm=true`, combinable avec le statut et la page) |
 | `/reclamations/nouvelle`  | CLIENT | titre, description, pièces jointes facultatives (pas de catégorie : le classement est fait ensuite) |
@@ -162,8 +184,72 @@ copier `frontend/.env.example` en `frontend/.env`.
 | `/admin/ia`               | ADMIN  | « Intelligence artificielle » : indicateurs du classement automatique (`ai-stats`) en cartes expliquées, bouton « Exporter les corrections (CSV) » ; états chargement, erreur (Réessayer), aucune donnée |
 | `/403`, `*`               | —      | accès refusé, page introuvable |
 
-La barre de navigation s'adapte au rôle (« Statistiques » est encore marquée « Bientôt » ;
-« Intelligence artificielle » est disponible pour l'admin).
+Le menu latéral s'adapte au rôle (sections Pilotage / Administration / Compte, repliable sur
+ordinateur, tiroir sur mobile) ; « Notifications » (tous) et « Statistiques » (admin) sont des
+emplacements réservés marqués « Bientôt », comme la cloche de l'en-tête (l'API des notifications
+existe depuis l'étape 8a, les pages arrivent à l'étape 8b ; stats-service à venir). L'en-tête porte le fil d'Ariane, le bouton de thème et le menu du compte
+(profil, déconnexion).
+
+**Tableaux de bord** (`src/pages/DashboardPage.jsx`, données dans `src/dashboard/dashboardData.js`) —
+aucun endpoint dédié : un compte = `totalElements` d'une liste filtrée demandée avec `size=1`.
+
+| Rôle | Contenu |
+|------|---------|
+| Client | en cours de traitement, **à valider par vous** (résolues), clôturées ; répartition par statut (liens filtrés) ; dernière activité ; bouton « Nouvelle réclamation » (état vide illustré si aucune réclamation) |
+| Agent | à confirmer (`toConfirm`), à traiter (ASSIGNED), en cours, **affectées à moi** ; liste de ses réclamations ouvertes ; statuts de ses services |
+| Admin | nouvelles à classer, à confirmer, total, utilisateurs par rôle (`GET /api/auth/admin/users`) ; répartition par statut ; résumé du classement automatique (`ai-stats`) |
+
+Chaque bloc se charge indépendamment (squelette, erreur avec « Réessayer »). **Limites dues à
+l'API** (signalées, rien n'est inventé) : la liste ne filtre pas par agent affecté, donc « affectées
+à moi » lit au plus 100 réclamations ASSIGNED et 100 IN_PROGRESS (`size` maximal) et filtre sur
+`assignedAgent.id` ; au-delà, le compte est affiché « ≥ N ». La liste est triée par date de
+**création** : « dernière activité » = mises à jour les plus récentes parmi les 100 réclamations
+les plus récentes. Pas de tri ni de recherche dans la liste (non proposés par le backend).
+
+**Retours visuels** : toasts (`useToast`, succès 5 s, erreurs jusqu'à fermeture, `role="alert"`)
+à la place des bandeaux ; modales de confirmation accessibles (`useConfirm`, `role="alertdialog"`,
+piège de focus, Échap) à la place de `window.confirm` : **aucune fenêtre du navigateur n'est
+utilisée** ; squelettes de chargement ; états vides illustrés avec une action ; erreurs avec
+« Réessayer ». Les erreurs de saisie restent affichées sous les champs.
+
+**Détail d'une réclamation** : référence `R-0042`, ancienneté (« Ouverte depuis 3 jours »,
+« Clôturée après 5 jours », dates lues dans l'historique), **barre de progression du cycle de vie**
+(Nouvelle → Clôturée, étape actuelle `aria-current="step"`, rejet affiché à part), échanges avec
+initiales des auteurs (messages internes ambrés), historique en frise (« Système » pour l'IA).
+
+**Listes** : un seul tableau sémantique, affiché en cartes sous 768 px ; lignes entièrement
+cliquables (un seul arrêt de tabulation par ligne) ; badges de statut « pastille + libellé ».
+
+### Identité visuelle (« Console de service »)
+- **Jetons** dans `src/index.css` : variables CSS (`--surface`, `--fg-muted`, `--accent`…)
+  redéfinies pour le thème sombre et exposées en classes Tailwind (`bg-surface`, `text-fg-muted`,
+  `border-line`, `bg-accent`, `bg-chart-1`…) : plus besoin de paires `dark:`. Rayons 6 px
+  (contrôles) / 8 px (cartes), ombres légères, menu latéral sombre dans les deux thèmes.
+- **Couleurs** : graphite (zinc) + un seul accent sarcelle (#0f766e clair / #2dd4bf sombre).
+  Contrastes texte ≥ 4,5:1 vérifiés dans les deux thèmes ; couleurs de graphique (#0d9488 /
+  #d97706) validées (contraste ≥ 3:1, séparation daltonisme).
+- **Typographie** : IBM Plex Sans (interface) et IBM Plex Mono (références, dates, chiffres),
+  auto-hébergées via `@fontsource` (sous-ensemble latin, woff2, aucun CDN).
+- **Icônes** : `lucide-react` (importées une à une : seules les icônes utilisées sont embarquées).
+- **Logo** : bulle + coche (`components/layout/Logo.jsx`, `public/favicon.svg`).
+- **Graphiques maison** (`components/ui/Charts.jsx` : barres, barre partie/tout, tuiles) : 7 valeurs
+  au plus, une bibliothèque (Recharts ≈ 100 Ko gzip + d3) ne se justifiait pas ; HTML accessible
+  (listes chiffrées, `role="img"` étiqueté).
+- **Performance** : pages chargées à la demande (`React.lazy`), connexion et inscription
+  embarquées ; paquet principal 351 Ko → 298 Ko (104 → 94 Ko gzip).
+
+### Audit Lighthouse (mobile, build de production, API simulée)
+| Page | Avant (perf. / access. / bonnes pratiques / SEO) | Après, clair | Après, sombre |
+|------|------|------|------|
+| /connexion | 100 / 100 / 100 / 91 | 100 / 100 / 100 / 100 | 100 / 100 / 100 / 100 |
+| /reclamations | 100 / 100 / 100 / 91 | 98 / 100 / 100 / 100 | 99 / 100 / 100 / 100 |
+| /reclamations/42 | 100 / **90** / 100 / 91 | 99 / 100 / 100 / 100 | 98 / 100 / 100 / 100 |
+| /admin/utilisateurs | 100 / 100 / 100 / 91 | 99 / 100 / 100 / 100 | 99 / 100 / 100 / 100 |
+| / (tableau de bord) | (redirection) | 99 / 100 / 100 / 100 | 99 / 100 / 100 / 100 |
+
+Avant : contraste insuffisant et `<dl>` mal formé sur le détail, `robots.txt` absent. Après :
+aussi 99-100 / 100 / 100 / 100 sur /admin/referentiels, /admin/ia et /profil. La performance
+varie de ±2 points d'une exécution à l'autre (mesure locale).
 
 **Règles d'affichage des réclamations** (`src/claims/claimRules.js`, copie des règles du
 claim-service : les actions interdites sont masquées, le serveur revérifie tout) :
@@ -227,16 +313,20 @@ frontend/
   index.html, vite.config.js, package.json, .env.example
   src/
     main.jsx, AppRoutes.jsx      point d'entrée et plan des routes
-    config.js, navigation.js     URL de l'API, libellés des rôles, menu par rôle
+    config.js, navigation.js     URL de l'API, libellés des rôles, menu par rôle, fil d'Ariane, claimRef
     api/                         client HTTP (client.js) et endpoints (authApi.js, claimsApi.js)
     auth/                        jeton, contexte d'authentification, routes protégées
     claims/                      règles d'affichage par rôle et statut, classification IA (aiRules.js),
-                                 pièces jointes, messages d'erreur
-    components/                  mise en page, barre de navigation, champs, alertes
+                                 cycle de vie (lifecycle.js), pièces jointes, messages d'erreur
+    dashboard/                   données des tableaux de bord (comptes par statut, etc.)
+    components/                  Layout (menu latéral + en-tête), champs, alertes en ligne, thème
+    components/layout/           Sidebar, Topbar, Breadcrumbs, UserMenu, AuthLayout, Logo
+    components/ui/               Toast, ConfirmDialog, Skeleton, States (vide / erreur), Charts,
+                                 Avatar, useFocusTrap, useAsync
     components/claims/           badge de statut, pagination, historique, commentaires, pièces jointes,
                                  actions de statut, classement, affectation, complément,
-                                 classification IA (AiClassificationPanel, AiBadge)
-    pages/                       connexion, inscription, profil, réclamations (liste, création,
+                                 classification IA (AiClassificationPanel, AiBadge), ClaimLifecycle
+    pages/                       tableau de bord, connexion, inscription, profil, réclamations (liste, création,
                                  détail), admin (utilisateurs, référentiels, IA), 403/404
     utils/                       validation et formatage
     test/                        tests Vitest et utilitaires
@@ -249,6 +339,7 @@ Le frontend n'appelle que la passerelle. Routes définies dans `config-repo/api-
 |------------------|----------------------|---------------------|
 | `/api/auth/**`   | auth-service         | disponible          |
 | `/api/claims/**` | claim-service        | disponible          |
+| `/api/notifications/**` | notification-service | disponible (jeton exigé, tous les rôles) |
 | `/api/stats/**`  | stats-service        | à venir → 503       |
 
 CORS autorisé pour le frontend React : http://localhost:3000 et http://localhost:5173.
@@ -476,13 +567,12 @@ apostrophe (protection contre l'injection de formules dans un tableur). Pour ré
 `corrected`, `awaitingReview`, `sentToManual` (= `lowConfidence` + `unknownCategory` +
 `unavailable`), `autoClassificationRate`, `correctionRate` (corrigées / (confirmées + corrigées)).
 
-### Événements (préparation de notification-service et stats-service)
-`ClaimEventPublisher` est publié **après validation de la transaction** : `CREATED`,
-`STATUS_CHANGED`, `CLASSIFICATION_CHANGED`, `ASSIGNED`, `PUBLIC_COMMENT_ADDED`, `AUTO_CLASSIFIED`
-(acteur `SYSTEM`, `detail` = confiance et version du modèle) et `CLASSIFICATION_FEEDBACK`
-(`detail` = `CONFIRMED` ou `CORRECTED`). Aucun texte de réclamation dans les événements. Pour l'instant,
-`LoggingClaimEventPublisher` se contente de journaliser (`Événement … : réclamation …`). Une
-implémentation RabbitMQ annotée `@Primary` la remplacera sans modifier `ClaimService`.
+### Événements (RabbitMQ, vers notification-service puis stats-service)
+Chaque action est publiée **après validation de la transaction** : `CREATED`, `STATUS_CHANGED`,
+`CLASSIFICATION_CHANGED`, `ASSIGNED`, `PUBLIC_COMMENT_ADDED`, `AUTO_CLASSIFIED`,
+`CLASSIFICATION_FEEDBACK`. Un commentaire interne ou un classement IA non appliqué ne produit
+aucun événement. Voir [Notifications](#notifications-notification-service-via-la-gateway) pour le
+format des messages et les destinataires.
 
 ### Limites connues
 - **Confiance dans la gateway** : claim-service ne revalide pas le JWT ; il croit les en-têtes
@@ -584,6 +674,96 @@ Set-Content -Path "$env:TEMP\faux.pdf" -Value "pas un pdf"
 curl.exe -s -H "Authorization: Bearer $CA" -F "files=@$env:TEMP\faux.pdf" "$G/api/claims/$id2/attachments"                     # 400
 ```
 
+## Notifications (notification-service, via la gateway)
+BF10 : notifications **dans l'application** (le cahier des charges cite aussi l'e-mail, non
+réalisé). Flux : claim-service publie un événement après chaque commit → RabbitMQ →
+notification-service calcule les destinataires et enregistre les notifications → le frontend les
+lit sous `/api/notifications` (pages à venir, étape 8b).
+
+### Messages RabbitMQ (contrat claim-service → consommateurs)
+- Exchange **topic** durable `reclamations.claims`, une clé de routage par type :
+  `claim.created`, `claim.status-changed`, `claim.assigned`, `claim.public-comment-added`,
+  `claim.classification-changed`, `claim.auto-classified`, `claim.classification-feedback`.
+- Corps JSON (`ClaimEventMessage`), messages persistants, `messageId` = `eventId` :
+  ```json
+  {"eventId":"0786bebe-e119-4e56-87e9-eb52eca48e9b","type":"ASSIGNED","claimId":42,
+   "claimTitle":"Double facturation","previousStatus":"CLASSIFIED","status":"ASSIGNED",
+   "clientId":7,"agentId":12,"actorRole":"ADMIN","occurredAt":"2026-11-28T12:41:34.174Z"}
+  ```
+  **Rien d'autre** : ni description, ni commentaire, ni pièce jointe, ni donnée du modèle d'IA
+  (confiance, version), ni e-mail, ni identifiant de l'auteur (vérifié par un test).
+- Envoi **non bloquant** : claim-service dépose le message dans une file en mémoire (1 000 au plus)
+  vidée par un fil dédié ; la requête HTTP n'attend jamais le broker. RabbitMQ arrêté → log
+  `WARN RabbitMQ indisponible : événement … non publié`, la réclamation est enregistrée
+  normalement et l'événement est **perdu**. La connexion est rétablie au premier envoi qui suit
+  le retour du broker.
+
+### Destinataires
+| Événement | Notifié | Type |
+|-----------|---------|------|
+| Réclamation créée | le client (accusé de réception) | `CLAIM_CREATED` |
+| Classée (manuellement ou par l'IA) | le client | `CLAIM_CLASSIFIED` |
+| Affectée / réaffectée | l'agent affecté et le client (le client seul si la réclamation est confiée à un service sans agent) | `CLAIM_ASSIGNED` |
+| Prise en charge (`IN_PROGRESS`) | le client | `CLAIM_IN_PROGRESS` |
+| Résolue | le client | `CLAIM_RESOLVED` |
+| Rejetée | le client | `CLAIM_REJECTED` |
+| Clôturée par le client | l'agent affecté | `CLAIM_CLOSED` |
+| Rouverte par le client | l'agent affecté | `CLAIM_REOPENED` |
+| Commentaire public | l'autre partie : l'agent affecté si le client écrit, le client sinon | `NEW_COMMENT` |
+| Commentaire interne, classement IA non appliqué, correction de classification, retour sur l'IA | personne | — |
+
+L'auteur d'une action n'est jamais notifié de sa propre action (sauf l'accusé de réception).
+Textes courts en français, où seul le titre (tronqué à 80 caractères) figure, par exemple
+« La réclamation « Double facturation » vous a été affectée. ».
+
+### API (`/api/notifications`, jeton exigé, tous les rôles)
+L'identité vient uniquement des en-têtes `X-User-*` posés par la gateway : chacun ne voit et ne
+modifie que **ses** notifications ; celle d'un autre répond **404** (comme une notification
+inexistante).
+
+| Méthode + chemin | Réponse |
+|------------------|---------|
+| `GET /api/notifications?read=&page=&size=` | `{content, page, size, totalElements, totalPages}`, plus récentes d'abord ; `read` absent = toutes, `false` = non lues, `true` = lues ; `size` de 1 à 50 (10 par défaut), sinon 400 |
+| `GET /api/notifications/unread-count` | `{count}` |
+| `PATCH /api/notifications/{id}/read` | la notification (`read: true`, `readAt`) ; idempotent ; 404 si absente ou d'un autre |
+| `PATCH /api/notifications/read-all` | `{updated}` = nombre de notifications passées de non lue à lue |
+
+Notification : `{id, type, message, claimId, claimStatus, read, createdAt, readAt}` (`createdAt` =
+date de l'événement).
+
+### Robustesse
+- **Idempotence** : contrôle préalable de l'`eventId` et contrainte unique
+  `(event_id, recipient_id)` : un message livré deux fois ne crée rien de plus.
+- **Dead letter** : la file `notification-service.claim-events`, liée aux 4 clés utiles, porte
+  `x-dead-letter-exchange = reclamations.dead-letter`. Un message en échec est retenté 3 fois
+  (1 s puis 2 s d'attente), puis rangé dans `notification-service.claim-events.dlq` (visible
+  dans l'interface de gestion) ; un événement inexploitable y va directement.
+- **Broker arrêté** : notification-service démarre quand même, son API répond, et il retente la
+  connexion toutes les 5 s ; les messages en attente dans la file durable sont consommés à la
+  reprise. claim-service n'est jamais bloqué (voir plus haut).
+
+### Script de test (`scripts/test-notifications.ps1`)
+Rejoue le scénario complet via la gateway et affiche `OK` / `ECHEC` à chaque vérification :
+création (client notifié), classement, affectation (agent et client notifiés), commentaire interne
+(rien), commentaire public, prise en charge, résolution, clôture par le client (agent notifié),
+isolation d'un autre client (404), marquage comme lu et « tout marquer comme lu ». Avec
+`-BrokerDown`, il arrête puis relance le conteneur RabbitMQ (création rapide pendant la panne,
+reprise des notifications ensuite).
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts\test-notifications.ps1
+powershell -ExecutionPolicy Bypass -File scripts\test-notifications.ps1 -BrokerDown
+```
+Identifiants admin lus dans `.env`, jamais affichés. Nettoyage : l'agent de test est détaché du
+service et les trois comptes de test sont **désactivés** (pas d'endpoint de suppression) ; les
+réclamations et notifications de test restent en base.
+
+### Limites connues
+- Événements perdus pendant une panne du broker : pas de boîte d'envoi transactionnelle
+  (« outbox ») dans claim-service, piste d'amélioration.
+- Pas d'e-mail ; pas de purge des anciennes notifications.
+- Comme claim-service, le service fait confiance aux en-têtes de la gateway : le port **8083 ne doit
+  jamais être exposé**.
+
 ## Module IA de classification (`ai-classifier-service/`)
 Classe une réclamation (titre + description, en français) dans une catégorie (Facturation, Support
 technique, Livraison) ; le service se déduit de la catégorie (BF16, BF17). Fournit un score de
@@ -647,7 +827,7 @@ ai-classifier-service/
 - Pas de modèle d'embeddings (PyTorch + modèle ≈ 1 Go, gain incertain sur ce volume).
 
 ## PostgreSQL (Docker Compose)
-Docker Compose sert uniquement aux bases de données (et plus tard à RabbitMQ).
+Docker Compose sert uniquement aux bases de données et au broker de messages (RabbitMQ).
 ```powershell
 docker compose up -d postgres   # démarrer
 docker compose ps               # état : "healthy"
@@ -655,7 +835,16 @@ docker compose down             # arrêter (données conservées)
 docker compose down -v          # arrêter ET supprimer les données (le script d'init sera rejoué)
 ```
 Une base par service, créée au premier démarrage par `docker/postgres/init/01-create-databases.sql`
-(actuellement `auth_db` et `claim_db`).
+(`auth_db`, `claim_db`, `notification_db`).
+
+**Créer seulement `notification_db` sur un conteneur existant** (idempotent, sans toucher aux
+autres bases ni aux données). La requête passe par l'**entrée standard** de psql, sans guillemets
+doubles ; `tr` retire l'éventuel BOM que PowerShell ajoute en tête du texte transmis (psql
+répondrait sinon « syntax error ») :
+```powershell
+"SELECT 'CREATE DATABASE notification_db' WHERE NOT EXISTS (SELECT FROM pg_database WHERE datname = 'notification_db')\gexec" | docker exec -i reclamations-postgres sh -c 'tr -d ''\357\273\277'' | psql -v ON_ERROR_STOP=1 -U $POSTGRES_USER -d postgres'
+```
+Résultat attendu : `CREATE DATABASE` (rien si la base existe déjà).
 
 **Volume déjà existant** (le script d'init n'est joué qu'avec un volume vide) : rejouer le script
 dans le conteneur. Il est **idempotent** : il ne crée que les bases manquantes et ne touche ni à
@@ -668,6 +857,23 @@ Vérifier : `docker exec reclamations-postgres sh -c 'psql -U $POSTGRES_USER -d 
 
 Si un PostgreSQL est déjà installé sur la machine, changer `POSTGRES_PORT` dans `.env` (ex. 5433).
 
+## RabbitMQ (Docker Compose)
+Image officielle `rabbitmq:4.1-management-alpine`, conteneur `reclamations-rabbitmq`, volume
+persistant `rabbitmq-data` (files et messages conservés entre deux redémarrages).
+```powershell
+docker compose up -d rabbitmq        # démarrer (RABBITMQ_USER / RABBITMQ_PASSWORD lus dans .env)
+docker compose ps                    # état : "healthy"
+docker stop reclamations-rabbitmq    # simuler une panne du broker
+docker start reclamations-rabbitmq   # relancer
+```
+- AMQP : `localhost:5672` ; interface de gestion : http://localhost:15672 (onglets *Exchanges*
+  → `reclamations.claims`, *Queues* → `notification-service.claim-events` et sa `.dlq`).
+- Le compte est créé au **premier** démarrage (volume vide) : changer `RABBITMQ_PASSWORD` ensuite
+  n'a pas d'effet. Le modifier dans l'interface de gestion, ou repartir de zéro avec
+  `docker compose down -v` (ce qui efface aussi les données PostgreSQL).
+- Ajouter les variables à `.env` (modèle : `.env.example`), par exemple
+  `RABBITMQ_USER=reclamations` et un mot de passe de votre choix.
+
 ## Structure
 ```
 config-repo/          configurations centralisées (servies par config-server)
@@ -676,9 +882,11 @@ discovery-service/    Eureka Server — port 8761
 api-gateway/          Spring Cloud Gateway — port 8080
 auth-service/         comptes, JWT, rôles — port 8081 (base auth_db)
 claim-service/        réclamations, statuts, commentaires, affectations, pièces jointes — port 8082 (base claim_db)
+notification-service/ notifications dans l'application (RabbitMQ) — port 8083 (base notification_db)
 frontend/             React + Vite + Tailwind — port 5173
 ai-classifier-service/ module IA (Python) : jeu de données, modèle, évaluation, API FastAPI — port 8000
 docker/postgres/init/ création des bases PostgreSQL (une par service)
 docs/                 cahier des charges
-docker-compose.yml    PostgreSQL
+scripts/              scripts de test PowerShell (test-claim-service.ps1, test-notifications.ps1)
+docker-compose.yml    PostgreSQL et RabbitMQ
 ```

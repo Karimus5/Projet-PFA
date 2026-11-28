@@ -1,7 +1,7 @@
 # Docker Compose sert UNIQUEMENT à l'infrastructure (bases de données, broker de messages).
 # Les services Java/Python/React se lancent hors conteneur (mvnw spring-boot:run, IDE, uvicorn, npm).
 #
-# Démarrer      :  docker compose up -d postgres
+# Démarrer      :  docker compose up -d postgres rabbitmq
 # Arrêter       :  docker compose down        (les données sont conservées dans le volume)
 # Tout effacer  :  docker compose down -v     (supprime aussi les données ; le script d'init sera rejoué)
 #
@@ -32,7 +32,32 @@ services:
       timeout: 5s
       retries: 10
 
-  # RabbitMQ sera ajouté ici lors de l'étape notification-service / stats-service.
+  # Broker de messages : événements des réclamations (claim-service → notification-service,
+  # puis stats-service). Interface de gestion : http://localhost:15672 (identifiants du .env).
+  rabbitmq:
+    image: rabbitmq:4.1-management-alpine
+    container_name: reclamations-rabbitmq
+    # Nom d'hôte FIXE : RabbitMQ range ses données sous le nom du nœud (rabbit@<hostname>) ;
+    # sans lui, un conteneur recréé ne retrouverait pas les files enregistrées dans le volume.
+    hostname: reclamations-rabbitmq
+    restart: unless-stopped
+    ports:
+      - "${RABBITMQ_PORT:-5672}:5672"
+      - "${RABBITMQ_MANAGEMENT_PORT:-15672}:15672"
+    environment:
+      # Compte créé au PREMIER démarrage (volume vide) seulement.
+      RABBITMQ_DEFAULT_USER: ${RABBITMQ_USER:?RABBITMQ_USER manquant dans .env}
+      RABBITMQ_DEFAULT_PASS: ${RABBITMQ_PASSWORD:?RABBITMQ_PASSWORD manquant dans .env}
+    volumes:
+      - rabbitmq-data:/var/lib/rabbitmq
+    healthcheck:
+      # check_port_connectivity : « healthy » seulement quand le port AMQP accepte les connexions
+      # (ping répond dès que le nœud tourne, avant l'ouverture des ports).
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "check_port_connectivity"]
+      interval: 10s
+      timeout: 10s
+      retries: 10
 
 volumes:
   postgres-data:
+  rabbitmq-data:

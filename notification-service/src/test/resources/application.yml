@@ -1,0 +1,51 @@
+# Configuration utilisée UNIQUEMENT par les tests : remplace src/main/resources/application.yml
+# (trouvée en premier dans le classpath de test). Ni Config Server, ni Eureka, ni .env, ni Docker :
+# H2 en mémoire en mode PostgreSQL, schéma créé par les mêmes migrations Flyway qu'en production.
+# Aucun test ne contacte un vrai broker : l'écoute RabbitMQ ne démarre pas (auto-startup false)
+# et le port configuré est fermé.
+
+spring:
+  application:
+    name: notification-service
+  cloud:
+    config:
+      enabled: false
+      import-check:
+        enabled: false
+  datasource:
+    url: jdbc:h2:mem:notification_db;MODE=PostgreSQL;DATABASE_TO_LOWER=TRUE;DEFAULT_NULL_ORDERING=HIGH;DB_CLOSE_DELAY=-1
+    username: sa
+    password: ""
+  jpa:
+    open-in-view: false
+    hibernate:
+      ddl-auto: validate
+  rabbitmq:
+    host: 127.0.0.1
+    port: 1
+    connection-timeout: 1s
+    listener:
+      simple:
+        auto-startup: false
+        default-requeue-rejected: false
+
+eureka:
+  client:
+    enabled: false
+
+management:
+  health:
+    rabbit:
+      enabled: false
+
+notifications:
+  messaging:
+    exchange: reclamations.claims
+    queue: notification-service.claim-events
+    routing-keys:
+      - claim.created
+      - claim.status-changed
+      - claim.assigned
+      - claim.public-comment-added
+    dead-letter-exchange: reclamations.dead-letter
+    dead-letter-queue: notification-service.claim-events.dlq

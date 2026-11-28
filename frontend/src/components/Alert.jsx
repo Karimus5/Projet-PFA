@@ -1,21 +1,26 @@
+import { CircleAlert, CircleCheck, Info, X } from 'lucide-react';
+
 const STYLES = {
-  error: 'border-red-200 dark:border-red-900 bg-red-50 dark:bg-red-950/40 text-red-800 dark:text-red-200',
-  success: 'border-emerald-200 dark:border-emerald-900 bg-emerald-50 dark:bg-emerald-950/40 text-emerald-800 dark:text-emerald-200',
-  info: 'border-sky-200 dark:border-sky-900 bg-sky-50 dark:bg-sky-950/40 text-sky-800 dark:text-sky-200',
+  error: { box: 'border-danger/30 bg-danger-soft', icon: 'text-danger', Icon: CircleAlert },
+  success: { box: 'border-success/30 bg-success-soft', icon: 'text-success', Icon: CircleCheck },
+  info: { box: 'border-info/30 bg-info-soft', icon: 'text-info', Icon: Info },
 };
 
-/** Message de retour. Les erreurs sont annoncées immédiatement aux lecteurs d'écran (role="alert"). */
+/**
+ * Message en ligne, attaché à un formulaire ou à une section (erreur de saisie, information
+ * durable). Les retours d'action ponctuels passent par les toasts (ui/Toast.jsx).
+ * Les erreurs sont annoncées immédiatement aux lecteurs d'écran (role="alert").
+ */
 export default function Alert({ type = 'info', children, onClose }) {
   if (!children) return null;
+  const { box, icon, Icon } = STYLES[type] ?? STYLES.info;
   return (
-    <div
-      role={type === 'error' ? 'alert' : 'status'}
-      className={`flex items-start justify-between gap-3 rounded-md border px-4 py-3 text-sm ${STYLES[type]}`}
-    >
-      <div>{children}</div>
+    <div role={type === 'error' ? 'alert' : 'status'} className={`flex items-start gap-3 rounded-md border px-3.5 py-3 text-sm text-fg ${box}`}>
+      <Icon aria-hidden="true" className={`mt-0.5 size-4 shrink-0 ${icon}`} />
+      <div className="min-w-0 flex-1">{children}</div>
       {onClose && (
-        <button type="button" onClick={onClose} className="text-current opacity-70 hover:opacity-100" aria-label="Fermer le message">
-          ×
+        <button type="button" onClick={onClose} className="-m-1 rounded p-1 text-fg-muted hover:text-fg" aria-label="Fermer le message">
+          <X aria-hidden="true" className="size-4" />
         </button>
       )}
     </div>

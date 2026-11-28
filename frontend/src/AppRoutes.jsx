@@ -1,16 +1,27 @@
+import { lazy } from 'react';
 import { Route, Routes } from 'react-router';
-import { GuestOnlyRoute, HomeRedirect, ProtectedRoute } from './auth/RouteGuards';
+import { GuestOnlyRoute, ProtectedRoute } from './auth/RouteGuards';
 import Layout from './components/Layout';
-import AdminAiPage from './pages/AdminAiPage';
-import AdminReferencePage from './pages/AdminReferencePage';
-import AdminUsersPage from './pages/AdminUsersPage';
-import ClaimDetailPage from './pages/ClaimDetailPage';
-import ClaimsListPage from './pages/ClaimsListPage';
+import AuthLayout from './components/layout/AuthLayout';
+import { ConfirmProvider } from './components/ui/ConfirmDialog';
+import { ToastProvider } from './components/ui/Toast';
 import { ForbiddenPage, NotFoundPage } from './pages/ErrorPages';
 import LoginPage from './pages/LoginPage';
-import NewClaimPage from './pages/NewClaimPage';
-import ProfilePage from './pages/ProfilePage';
 import RegisterPage from './pages/RegisterPage';
+
+/*
+ * Découpage du code par route : chaque page connectée est un fichier JS séparé, téléchargé à la
+ * première visite (React.lazy + Suspense dans Layout). Connexion et inscription restent dans le
+ * paquet principal : ce sont les pages d'entrée, affichées sans attente.
+ */
+const AdminAiPage = lazy(() => import('./pages/AdminAiPage'));
+const AdminReferencePage = lazy(() => import('./pages/AdminReferencePage'));
+const AdminUsersPage = lazy(() => import('./pages/AdminUsersPage'));
+const ClaimDetailPage = lazy(() => import('./pages/ClaimDetailPage'));
+const ClaimsListPage = lazy(() => import('./pages/ClaimsListPage'));
+const DashboardPage = lazy(() => import('./pages/DashboardPage'));
+const NewClaimPage = lazy(() => import('./pages/NewClaimPage'));
+const ProfilePage = lazy(() => import('./pages/ProfilePage'));
 
 /**
  * Plan du site. Les entrées de menu correspondantes sont dans navigation.js.
@@ -19,16 +30,21 @@ import RegisterPage from './pages/RegisterPage';
  */
 export default function AppRoutes() {
   return (
-    <Routes>
-      <Route element={<Layout />}>
-        <Route index element={<HomeRedirect />} />
-
-        <Route element={<GuestOnlyRoute />}>
+    // Toasts et modales de confirmation disponibles sur toutes les pages (useToast, useConfirm).
+    <ToastProvider>
+      <ConfirmProvider>
+        <Routes>
+      <Route element={<GuestOnlyRoute />}>
+        <Route element={<AuthLayout />}>
           <Route path="connexion" element={<LoginPage />} />
           <Route path="inscription" element={<RegisterPage />} />
         </Route>
+      </Route>
 
+      <Route element={<Layout />}>
         <Route element={<ProtectedRoute />}>
+          {/* Accueil = tableau de bord propre au rôle */}
+          <Route index element={<DashboardPage />} />
           <Route path="profil" element={<ProfilePage />} />
           <Route path="reclamations" element={<ClaimsListPage />} />
           <Route path="reclamations/:id" element={<ClaimDetailPage />} />
@@ -47,6 +63,8 @@ export default function AppRoutes() {
         <Route path="403" element={<ForbiddenPage />} />
         <Route path="*" element={<NotFoundPage />} />
       </Route>
-    </Routes>
+        </Routes>
+      </ConfirmProvider>
+    </ToastProvider>
   );
 }

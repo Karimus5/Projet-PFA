@@ -1,15 +1,17 @@
+import { ClipboardList, FilePlus2, RefreshCw, Sparkles, X } from 'lucide-react';
 import { useCallback, useEffect, useState } from 'react';
 import { Link, useSearchParams } from 'react-router';
 import { claimsApi } from '../api/claimsApi';
 import { useAuth } from '../auth/AuthContext';
 import { STATUSES, STATUS_LABELS } from '../claims/claimRules';
 import { describeError } from '../claims/errors';
-import Alert from '../components/Alert';
-import PageLoader from '../components/PageLoader';
 import Pagination from '../components/claims/Pagination';
 import AiBadge from '../components/claims/AiBadge';
 import StatusBadge from '../components/claims/StatusBadge';
+import { ListSkeleton } from '../components/ui/Skeleton';
+import { EmptyState, ErrorState } from '../components/ui/States';
 import { isAiClassified } from '../claims/aiRules';
+import { claimRef } from '../navigation';
 import { formatDateTime } from '../utils/format';
 
 const PAGE_SIZE = 10;
@@ -32,9 +34,19 @@ const TEXTS = {
   },
 };
 
+/*
+ * Tableau responsive SANS double rendu : un seul <table> (rôles ARIA explicites, conservés même
+ * quand l'affichage change) ; sous md, chaque ligne devient une carte (classes max-md:).
+ * Ligne entièrement cliquable : le lien du titre s'étend sur la ligne (after:absolute), un seul
+ * arrêt de tabulation par réclamation.
+ */
+const th = 'px-4 py-3 text-left font-mono text-[0.6875rem] font-medium uppercase tracking-wider text-fg-subtle';
+const td = 'px-4 py-3.5 align-middle max-md:p-0';
+
 /**
  * Liste paginée des réclamations visibles par l'utilisateur (BF7, BF11, BF23), filtrable par statut.
  * Filtre et page sont dans l'URL (?statut=...&page=...) : le bouton Retour du navigateur les conserve.
+ * Ni tri ni recherche : le backend ne les propose pas (ordre = création décroissante).
  */
 export default function ClaimsListPage() {
   const { user } = useAuth();
@@ -76,6 +88,7 @@ export default function ClaimsListPage() {
   }
 
   const claims = data?.content ?? [];
+  const filtered = Boolean(status) || toConfirm;
   const emptyText = toConfirm
     ? `Aucune réclamation à confirmer${status ? ` au statut « ${STATUS_LABELS[status]} »` : ''}.`
     : status
@@ -84,23 +97,23 @@ export default function ClaimsListPage() {
 
   return (
     <div className="space-y-6">
-      <div className="flex flex-wrap items-start justify-between gap-4">
+      <div className="flex flex-wrap items-end justify-between gap-4">
         <div>
-          <h1 className="text-2xl font-semibold text-slate-900 dark:text-slate-100">{texts.title}</h1>
-          <p className="mt-1 text-sm text-slate-600 dark:text-slate-400">{texts.intro}</p>
+          <h1 className="text-2xl font-semibold tracking-tight text-fg">{texts.title}</h1>
+          <p className="mt-1 text-sm text-fg-muted">{texts.intro}</p>
         </div>
         {user.role === 'CLIENT' && (
           <Link to="/reclamations/nouvelle" className="btn-primary">
+            <FilePlus2 aria-hidden="true" />
             Nouvelle réclamation
           </Link>
         )}
       </div>
 
-      <div className="card flex flex-wrap items-end gap-4 py-4">
-        <div className="w-full sm:w-64">
-          <label htmlFor="filtre-statut" className="mb-1 block text-sm font-medium text-slate-700 dark:text-slate-300">
-            Filtrer par statut
-          </label>
+      {/* Filtres : une seule rangée, au-dessus de la liste */}
+      <div className="flex flex-wrap items-end gap-3 rounded-lg border border-line bg-surface p-4 shadow-card">
+        <div className="w-full sm:w-60">
+          <label htmlFor="filtre-statut" className="label">Filtrer par statut</label>
           <select id="filtre-statut" className="input" value={status} onChange={(e) => updateParams(e.target.value, 0)}>
             <option value="">Tous les statuts</option>
             {STATUSES.map((value) => (
@@ -109,87 +122,120 @@ export default function ClaimsListPage() {
           </select>
         </div>
         {staff && (
-          <label className="flex items-center gap-2 pb-2 text-sm font-medium text-slate-700 dark:text-slate-300">
+          <label
+            className={`flex h-[2.375rem] cursor-pointer items-center gap-2 rounded-md border px-3 text-sm font-medium transition-colors ${
+              toConfirm ? 'border-accent bg-accent-soft text-accent-soft-fg' : 'border-line-strong text-fg hover:bg-surface-2'
+            }`}
+          >
             <input
               type="checkbox"
-              className="h-4 w-4 rounded border-slate-300 dark:border-slate-600 text-indigo-600 dark:bg-slate-800"
+              className="size-4 accent-[var(--accent)]"
               checked={toConfirm}
               onChange={(e) => updateParams(status, 0, e.target.checked)}
             />
+            <Sparkles aria-hidden="true" className="size-4" />
             À confirmer
-            <span className="font-normal text-slate-500 dark:text-slate-400">(classements IA non vérifiés)</span>
+            <span className="sr-only">(classements IA non vérifiés)</span>
           </label>
         )}
         {user.role === 'ADMIN' && status !== 'NEW' && (
           <button type="button" className="btn-secondary" onClick={() => updateParams('NEW', 0, false)}>
+            <ClipboardList aria-hidden="true" />
             Nouvelles à classer
           </button>
         )}
-        <button type="button" className="btn-secondary" onClick={load} disabled={loading}>
-          Actualiser
-        </button>
+        <div className="ml-auto flex items-center gap-2">
+          {filtered && (
+            <button type="button" className="btn-ghost" onClick={() => updateParams('', 0, false)}>
+              <X aria-hidden="true" />
+              Effacer les filtres
+            </button>
+          )}
+          <button type="button" className="btn-secondary" onClick={load} disabled={loading}>
+            <RefreshCw aria-hidden="true" className={loading ? 'animate-spin' : ''} />
+            Actualiser
+          </button>
+        </div>
       </div>
 
-      <section className="card p-0" aria-label="Liste des réclamations">
+      <section className="overflow-hidden rounded-lg border border-line bg-surface shadow-card max-md:border-0 max-md:bg-transparent max-md:shadow-none" aria-label="Liste des réclamations">
         {loading && !data ? (
-          <PageLoader label="Chargement des réclamations…" />
+          <ListSkeleton label="Chargement des réclamations…" />
         ) : error ? (
-          <div className="p-6">
-            <Alert type="error">{error}</Alert>
-          </div>
+          <ErrorState title="Impossible de charger les réclamations" message={error} onRetry={load} />
         ) : claims.length === 0 ? (
-          <p className="p-6 text-sm text-slate-500 dark:text-slate-400">
-            {emptyText}
-          </p>
+          <EmptyState
+            title={emptyText}
+            action={filtered ? (
+              <button type="button" className="btn-secondary" onClick={() => updateParams('', 0, false)}>Afficher toutes les réclamations</button>
+            ) : user.role === 'CLIENT' ? (
+              <Link to="/reclamations/nouvelle" className="btn-primary"><FilePlus2 aria-hidden="true" />Soumettre une réclamation</Link>
+            ) : null}
+          />
         ) : (
-          <div className="overflow-x-auto">
-            <table className="min-w-full divide-y divide-slate-200 dark:divide-slate-700 text-sm">
-              <thead className="bg-slate-50 dark:bg-slate-950 text-left text-xs font-medium uppercase tracking-wide text-slate-500 dark:text-slate-400">
-                <tr>
-                  <th scope="col" className="px-4 py-3">N°</th>
-                  <th scope="col" className="px-4 py-3">Titre</th>
-                  <th scope="col" className="px-4 py-3">Statut</th>
-                  <th scope="col" className="px-4 py-3">Catégorie</th>
-                  <th scope="col" className="px-4 py-3">Service</th>
-                  {staff && <th scope="col" className="px-4 py-3">Agent</th>}
-                  <th scope="col" className="px-4 py-3">Mise à jour</th>
+          <table role="table" className={`w-full text-sm max-md:block ${loading ? 'opacity-60' : ''}`}>
+            <thead role="rowgroup" className="border-b border-line bg-surface-2 max-md:sr-only">
+              <tr role="row">
+                <th role="columnheader" scope="col" className={th}>N°</th>
+                <th role="columnheader" scope="col" className={th}>Titre</th>
+                <th role="columnheader" scope="col" className={th}>Statut</th>
+                <th role="columnheader" scope="col" className={th}>Catégorie</th>
+                <th role="columnheader" scope="col" className={th}>Service</th>
+                {staff && <th role="columnheader" scope="col" className={th}>Agent</th>}
+                <th role="columnheader" scope="col" className={th}>Mise à jour</th>
+              </tr>
+            </thead>
+            <tbody role="rowgroup" className="divide-y divide-line max-md:block max-md:space-y-3 max-md:divide-y-0">
+              {claims.map((claim) => (
+                <tr
+                  role="row"
+                  key={claim.id}
+                  className="group relative transition-colors hover:bg-surface-2 focus-within:bg-surface-2
+                    max-md:grid max-md:grid-cols-[1fr_auto] max-md:gap-x-3 max-md:gap-y-1.5 max-md:rounded-lg max-md:border max-md:border-line max-md:bg-surface max-md:p-4 max-md:shadow-card"
+                >
+                  <td role="cell" className={`${td} whitespace-nowrap font-mono text-xs text-fg-subtle max-md:col-start-1 max-md:row-start-1`}>
+                    {claimRef(claim.id)}
+                  </td>
+                  <td role="cell" className={`${td} max-md:col-span-2 max-md:row-start-2`}>
+                    <Link
+                      to={`/reclamations/${claim.id}`}
+                      className="font-medium text-fg group-hover:text-accent after:absolute after:inset-0 after:content-[''] focus-visible:outline-none focus-visible:after:rounded-lg focus-visible:after:outline-2 focus-visible:after:outline-ring max-md:text-[0.9375rem]"
+                    >
+                      {claim.title}
+                    </Link>
+                  </td>
+                  <td role="cell" className={`${td} max-md:col-start-2 max-md:row-start-1 max-md:justify-self-end`}>
+                    <StatusBadge status={claim.status} />
+                  </td>
+                  <td role="cell" className={`${td} whitespace-nowrap text-fg max-md:col-span-2 max-md:inline max-md:text-xs max-md:text-fg-muted`}>
+                    <span className="md:hidden">Catégorie : </span>
+                    {claim.category?.name ?? '—'}
+                    {staff && isAiClassified(claim) && <span className="relative ml-1.5"><AiBadge /></span>}
+                  </td>
+                  <td role="cell" className={`${td} whitespace-nowrap text-fg max-md:hidden`}>{claim.service?.name ?? '—'}</td>
+                  {staff && (
+                    <td role="cell" className={`${td} whitespace-nowrap text-fg max-md:col-span-2 max-md:text-xs max-md:text-fg-muted`}>
+                      <span className="md:hidden">Agent : </span>
+                      {claim.assignedAgent ? (
+                        <>
+                          {claim.assignedAgent.name}
+                          {claim.assignedAgent.id === user.id && (
+                            <span className="ml-1.5 rounded-full bg-accent-soft px-1.5 py-0.5 text-[0.6875rem] font-medium text-accent-soft-fg">vous</span>
+                          )}
+                        </>
+                      ) : (
+                        <span className="text-fg-subtle">Non affectée</span>
+                      )}
+                    </td>
+                  )}
+                  <td role="cell" className={`${td} whitespace-nowrap font-mono text-xs text-fg-muted max-md:col-span-2 max-md:text-fg-subtle`}>
+                    <span className="font-sans md:hidden">Mise à jour : </span>
+                    {formatDateTime(claim.updatedAt)}
+                  </td>
                 </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
-                {claims.map((claim) => (
-                  <tr key={claim.id} className="hover:bg-slate-50 dark:hover:bg-slate-800/60">
-                    <td className="whitespace-nowrap px-4 py-3 text-slate-500 dark:text-slate-400">#{claim.id}</td>
-                    <td className="px-4 py-3">
-                      <Link to={`/reclamations/${claim.id}`} className="font-medium text-indigo-700 dark:text-indigo-300 hover:underline">
-                        {claim.title}
-                      </Link>
-                    </td>
-                    <td className="px-4 py-3"><StatusBadge status={claim.status} /></td>
-                    <td className="whitespace-nowrap px-4 py-3 text-slate-700 dark:text-slate-300">
-                      {claim.category?.name ?? '—'}
-                      {staff && isAiClassified(claim) && <span className="ml-1.5"><AiBadge /></span>}
-                    </td>
-                    <td className="whitespace-nowrap px-4 py-3 text-slate-700 dark:text-slate-300">{claim.service?.name ?? '—'}</td>
-                    {staff && (
-                      <td className="whitespace-nowrap px-4 py-3 text-slate-700 dark:text-slate-300">
-                        {claim.assignedAgent ? (
-                          <>
-                            {claim.assignedAgent.name}
-                            {claim.assignedAgent.id === user.id && (
-                              <span className="ml-1 rounded bg-indigo-100 dark:bg-indigo-900/50 px-1.5 py-0.5 text-xs text-indigo-800 dark:text-indigo-200">vous</span>
-                            )}
-                          </>
-                        ) : (
-                          <span className="text-slate-400 dark:text-slate-500">Non affectée</span>
-                        )}
-                      </td>
-                    )}
-                    <td className="whitespace-nowrap px-4 py-3 text-slate-600 dark:text-slate-400">{formatDateTime(claim.updatedAt)}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
+              ))}
+            </tbody>
+          </table>
         )}
       </section>
 

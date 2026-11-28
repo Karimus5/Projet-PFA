@@ -53,6 +53,8 @@ describe('Affichage selon le rôle', () => {
     renderApp('/profil');
 
     await screen.findByRole('heading', { name: 'Mon profil' });
+    // La déconnexion est dans le menu du compte (en-tête).
+    await user.click(screen.getByRole('button', { name: /Camille Client.*menu du compte/ }));
     await user.click(screen.getByRole('button', { name: 'Déconnexion' }));
 
     expect(await screen.findByRole('heading', { name: 'Connexion' })).toBeInTheDocument();

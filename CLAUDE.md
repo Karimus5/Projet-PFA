@@ -17,13 +17,13 @@ manuel si l'IA est indisponible ou peu confiante. Rôles : client, agent, admini
 | api-gateway            | Spring Cloud Gateway (WebFlux) | 8080 | —          | fait (JWT vérifié) |
 | auth-service           | Spring Boot + Security/JWT | 8081  | auth_db        | fait     |
 | claim-service          | Spring Boot + OpenFeign + Resilience4j | 8082 | claim_db | fait (avec IA) |
-| notification-service   | Spring Boot                | 8083  | notification_db| à faire  |
+| notification-service   | Spring Boot + AMQP (RabbitMQ) | 8083 | notification_db| fait (8a, API ; frontend 8b à faire) |
 | stats-service          | Spring Boot                | 8084  | stats_db       | à faire  |
 | ai-classifier-service  | Python / FastAPI / scikit-learn | 8000 | —        | fait (API, 127.0.0.1) |
-| frontend               | React + Vite + Tailwind    | 5173  | —              | fait (auth, admin, réclamations, IA) |
+| frontend               | React + Vite + Tailwind    | 5173  | —              | fait (auth, admin, réclamations, IA, tableaux de bord, refonte F) |
 
 Communication : REST synchrone (OpenFeign, URL fixe, pas d'Eureka) claim-service → ai-classifier-service avec timeout + disjoncteur + repli ;
-événements asynchrones RabbitMQ pour notifications et statistiques.
+événements asynchrones RabbitMQ (exchange topic `reclamations.claims`) pour notifications (fait) et statistiques (à faire).
 
 ## API Gateway (point d'entrée unique, seul service appelé par le frontend)
 - Starter réactif `spring-cloud-starter-gateway-server-webflux` (nom Spring Cloud 2025.0) ;
@@ -35,6 +35,7 @@ Communication : REST synchrone (OpenFeign, URL fixe, pas d'Eureka) claim-service
   |-------------------|--------------------|
   | `/api/auth/**`    | `lb://auth-service`  |
   | `/api/claims/**`  | `lb://claim-service` |
+  | `/api/notifications/**` | `lb://notification-service` |
   | `/api/stats/**`   | `lb://stats-service` |
 
   Le chemin est transmis **tel quel** (pas de StripPrefix) ; le JWT est vérifié avant le routage
@@ -62,6 +63,7 @@ Communication : REST synchrone (OpenFeign, URL fixe, pas d'Eureka) claim-service
   - `role-rules` (jeton + rôle, sinon 403), évaluées dans l'ordre : `/api/auth/admin/**` → ADMIN ;
     `/api/claims/admin/**` → ADMIN ; `/api/claims/categories/**` et `/api/claims/services/**` →
     AGENT, ADMIN ; `/api/stats/**` → AGENT, ADMIN prévu en commentaire (à activer avec stats-service) ;
+    `/api/notifications/**` : AUCUNE règle de rôle (les 3 rôles, jeton valide suffit) ;
   - tout le reste (dont `/actuator/info`) : jeton valide, sinon 401.
   Pour une nouvelle règle : ajouter une entrée dans le YAML (rien à coder).
 - `JsonSecurityErrorHandler` : 401/403 au format `ApiError` d'auth-service, mêmes messages
@@ -133,8 +135,8 @@ Communication : REST synchrone (OpenFeign, URL fixe, pas d'Eureka) claim-service
   (défaut `~/reclamations-data/attachments`, hors dépôt) sous `<claimId>/<uuid>.<ext>` ; fichier
   supprimé si la transaction échoue. Téléchargement : mêmes règles d'accès (404).
 - Événements : `ClaimEventPublisher` appelé après commit (CREATED, STATUS_CHANGED,
-  CLASSIFICATION_CHANGED, ASSIGNED, PUBLIC_COMMENT_ADDED) ; implémentation actuelle = log. Pour
-  RabbitMQ : nouvelle implémentation `@Primary`, ne pas toucher `ClaimService`.
+  CLASSIFICATION_CHANGED, ASSIGNED, PUBLIC_COMMENT_ADDED) via `ClaimEventDispatcher`. Publication
+  RabbitMQ : voir « Événements RabbitMQ (8a) » ci-dessous.
 - Données initiales (Flyway V2) : services et catégories Facturation, Support technique, Livraison.
   `Claim` a un `@Version` (conflit concurrent → 409).
 - Endpoints : voir README « API des réclamations ». Tests : `ClaimWorkflowTest`,
@@ -180,6 +182,67 @@ Communication : REST synchrone (OpenFeign, URL fixe, pas d'Eureka) claim-service
   met `ai-classifier.enabled: false` ; H2 partagé entre contextes → ids de test distincts (50 000+, 90 000+).
 - Limites : tri manuel après LOW_CONFIDENCE non exporté ; migrations V3 / V4 testées sur H2, V3
   appliquée aussi sur PostgreSQL (V4 au prochain redémarrage).
+
+### Événements RabbitMQ (étape 8a, package `event`)
+- `ClaimEvent` porte `eventId` (UUID, idempotence) et `claimTitle`. `ClaimEventMessage` = contrat
+  JSON envoyé (SEULS champs : eventId, type, claimId, claimTitle, previousStatus, status, clientId,
+  agentId, actorRole, occurredAt ; jamais detail/confiance IA, catégorie, service, actorId, e-mail,
+  description, commentaire). Clé = `claim.` + type en minuscules avec tirets (`claim.status-changed`).
+- `RabbitEventConfig` (`claims.events.rabbitmq.enabled`, défaut true ; **false dans le .yml de
+  test**) : exchange topic durable `reclamations.claims`, `Jackson2JsonMessageConverter`,
+  `RabbitClaimEventPublisher` **@Primary** (remplace `LoggingClaimEventPublisher`, toujours là).
+- Non bloquant : `publish` dépose dans un `ThreadPoolExecutor` 1 fil / file bornée
+  (`queue-capacity` 1000), PAS un bean (un bean Executor désactiverait celui de Boot), fermé par
+  `close()`. `AmqpException` / file pleine → `WARN`, événement PERDU (pas d'outbox, limite
+  documentée). `spring.rabbitmq.connection-timeout: 2s` ; `management.health.rabbit.enabled:
+  false` (broker facultatif pour claim-service).
+- Tests : `RabbitClaimEventPublisherTest` (champs JSON exacts, routing keys, panne avalée, file
+  pleine), `RabbitBrokerDownTest` (port fermé : création < 1 s, WARN journalisé, commentaire
+  interne = aucun événement ; ids 70 000+).
+
+## notification-service (port 8083, base notification_db) — étape 8a
+- Packages : `domain` (`Notification`, `NotificationType`, dépôt), `messaging`
+  (`ClaimEventMessage` côté consommateur avec type/statuts/rôle en **String** → type inconnu
+  ignoré ; `MessagingProperties` `notifications.messaging.*` ; `RabbitTopologyConfig` ;
+  `ClaimEventListener` `@RabbitListener(id = "claim-events")`), `service` (`RecipientResolver`
+  logique pure, `NotificationService`, `InvalidEventException`), `security` (`CurrentUser`,
+  résolveur X-User-Id / X-User-Role comme claim-service ; SYSTEM refusé), `web`
+  (`NotificationController`, `dto/Dtos`), `error` (`ApiError` identique).
+- Topologie (déclarée par CE service) : file durable `notification-service.claim-events` liée à
+  `claim.created|status-changed|assigned|public-comment-added`, `x-dead-letter-exchange =
+  reclamations.dead-letter` (direct) → `notification-service.claim-events.dlq`. Retry 3 essais
+  (1 s, ×2), `default-requeue-rejected: false` ; `InvalidEventException` →
+  `AmqpRejectAndDontRequeueException`. `recovery-interval: 5s` : démarre et répond sans broker.
+  Changer les arguments d'une file existante = PRECONDITION_FAILED (la supprimer d'abord).
+- Destinataires (`RecipientResolver`, décisions de l'étape 8a) : CREATED → client (accusé de
+  réception) ; STATUS_CHANGED→CLASSIFIED → client (manuel ou IA ; AUTO_CLASSIFIED ignoré) ;
+  ASSIGNED → agent affecté + client (client seul sans agent ; « autre agent » si réaffectation) ;
+  STATUS_CHANGED→ASSIGNED ignoré (couvert par ASSIGNED) ; statut changé par staff → client ;
+  par le CLIENT (CLOSED, réouverture RESOLVED→IN_PROGRESS) → agent affecté seulement ;
+  PUBLIC_COMMENT_ADDED → autre partie ; CLASSIFICATION_CHANGED / CLASSIFICATION_FEEDBACK /
+  inconnus → personne. L'auteur n'est jamais notifié de sa propre action (sauf accusé de
+  réception). Textes français courts, titre seul (≤ 80 car., « … »).
+- Idempotence : `existsByEventId` + unique `(event_id, recipient_id)` (Flyway V1). Dates
+  tronquées à la microseconde (réponse = relecture).
+- API (identité = en-têtes uniquement ; notification d'un autre → **404**) :
+  `GET /api/notifications?read=&page=&size=` (plus récentes d'abord, size 1-50, défaut 10, sinon
+  400 ; `PageResponse` comme claim-service), `GET /unread-count` → `{count}`,
+  `PATCH /{id}/read` (idempotent), `PATCH /read-all` → `{updated}`. Notification :
+  `{id, type, message, claimId, claimStatus, read, createdAt, readAt}`.
+- `management.health.rabbit` ACTIF ici (DOWN si broker arrêté, le service reste utilisable).
+- Tests : `RecipientResolverTest`, `NotificationApiIntegrationTest` (idempotence, isolation,
+  marquage, pagination, 401), `ClaimEventListenerTest` (JSON réel de claim-service avec
+  `__TypeId__` étranger → type déduit du paramètre, DLQ, topologie), `BrokerDownStartupTest`
+  (auto-startup true, port fermé). Le .yml de test : `listener.simple.auto-startup: false`, port 1.
+- Gateway : route + `NotificationRouteTests` (401 sans jeton, 3 rôles relayés, X-User-* écrasés).
+- Script : `scripts/test-notifications.ps1` (HttpClient, OK/ECHEC, `-BrokerDown` arrête/relance
+  le conteneur ; nettoyage = détacher l'agent + DÉSACTIVER les comptes, pas de suppression
+  possible ; réclamations et notifications de test restent).
+- Limites : pas d'e-mail, pas de purge, événements perdus si broker arrêté, port 8083 à ne jamais
+  exposer.
+- Disponibilité de RabbitMQ : `rabbitmq-diagnostics ping` répond AVANT l'ouverture du port AMQP
+  (vu en réel : événements perdus ~100 ms trop tôt) → healthcheck Compose et script utilisent
+  `check_port_connectivity`. Vérifié en réel le 2026-11-28 (32/32 OK avec `-BrokerDown`).
 
 ## ai-classifier-service (étape 6 : données + modèle ; étape 7a : API)
 - Python **3.12** (seul installé : 3.12.10, lanceur `py -3.12`), venv `ai-classifier-service/venv`
@@ -240,10 +303,10 @@ Communication : REST synchrone (OpenFeign, URL fixe, pas d'Eureka) claim-service
   jeton), `auth/AuthContext.jsx` (user lu via GET /me), `auth/RouteGuards.jsx` (`ProtectedRoute
   roles`, `GuestOnlyRoute`, `HomeRedirect`), `navigation.js` (menu par rôle ; `exclude` = sous-chemin
   qui ne surligne pas l'entrée), `claims/` (`claimRules.js`, `attachmentRules.js`, `errors.js`),
-  `components/` (+ `components/claims/`), `pages/`, `utils/` (validation identique au backend,
+  `components/` (+ `components/claims/`, `components/layout/`, `components/ui/`), `dashboard/`, `pages/`, `utils/` (validation identique au backend,
   formats date/heure/taille), `test/` (setup, `renderApp`, `mockApi`, données `claimDetail`,
   `assignedClaim`, `REFERENCE_HANDLERS`).
-- Routes : `/connexion`, `/inscription`, `/profil`, `/reclamations` et `/reclamations/:id` (tous
+- Routes : `/` (tableau de bord par rôle, arrivée après connexion), `/connexion`, `/inscription`, `/profil`, `/reclamations` et `/reclamations/:id` (tous
   les rôles, contenu selon le rôle), `/reclamations/nouvelle` (CLIENT), `/admin/utilisateurs`,
   `/admin/referentiels` et `/admin/ia` (ADMIN), `/403`, `*` (404).
 - Classification IA (étape 7b, backend NON modifié) :
@@ -295,10 +358,47 @@ Communication : REST synchrone (OpenFeign, URL fixe, pas d'Eureka) claim-service
   cookie HttpOnly, nécessite de modifier le backend).
 - Thème sombre (ajout hors cahier des charges, demandé par l'utilisateur) : classe `dark` sur
   `<html>` (`@custom-variant dark` dans `index.css`), `theme/theme.js` (choix en localStorage,
-  sinon thème du système), `components/ThemeToggle.jsx` dans la Navbar, script anti-flash dans
-  `index.html`. **Toute nouvelle classe de couleur doit avoir son équivalent `dark:`.**
-- Futures pages (statistiques) : ajouter la route dans `AppRoutes.jsx` et passer l'entrée
-  correspondante de `navigation.js` à `available: true` avec un `to`.
+  sinon thème du système), `components/ThemeToggle.jsx` dans l'en-tête, script anti-flash dans
+  `index.html`.
+- Futures pages (Notifications, Statistiques, déjà réservées dans `navigation.js` avec
+  `available: false`, + cloche désactivée dans `layout/Topbar.jsx`) : ajouter la route (lazy) dans
+  `AppRoutes.jsx`, passer l'entrée à `available: true` avec un `to`, ajouter son libellé dans
+  `breadcrumbsFor`.
+
+### Identité visuelle et composants (étape F, direction « Console de service » choisie par l'utilisateur)
+- **Jetons dans `src/index.css`** : variables CSS (`--canvas`, `--surface`, `--surface-2/3`, `--line`,
+  `--fg`, `--fg-muted`, `--fg-subtle`, `--accent`, `--danger`… `--sidebar-*`, `--chart-1/2`)
+  redéfinies sous `:root.dark`, exposées par `@theme inline` en classes (`bg-surface`,
+  `text-fg-muted`, `border-line`, `bg-accent`, `text-accent-soft-fg`, `bg-chart-1`…).
+  **Règle : utiliser les classes sémantiques (elles basculent seules en sombre) ; une couleur de
+  palette Tailwind brute (statuts, rôles, confiance IA) doit avoir sa paire `dark:`.**
+  Contrastes vérifiés : texte ≥ 4,5:1 dans les deux thèmes ; ne pas éclaircir `--fg-subtle`.
+- Graphite (zinc) + accent sarcelle unique ; menu latéral sombre dans les deux thèmes. Polices
+  IBM Plex Sans / Mono (`@fontsource`, latin, aucun CDN) ; `font-mono` pour références, dates,
+  chiffres. Icônes `lucide-react` 1.70.0 (toujours `aria-hidden="true"` si un texte accompagne).
+  Utilitaires : `btn-primary|secondary|ghost|danger|success`, `btn-sm`, `btn-icon`, `input`,
+  `label`, `card`, `card-title`, `eyebrow`, `link`, `mono`.
+- `components/layout/` : `Sidebar` (sections de `navSectionsFor`, repliable, choix en localStorage
+  `sidebar`), `Topbar`, `Breadcrumbs` (`breadcrumbsFor` dans navigation.js), `UserMenu` (profil,
+  **Déconnexion** — les tests ouvrent d'abord ce menu), `AuthLayout` (connexion/inscription), `Logo`
+  (+ `public/favicon.svg`). `Layout.jsx` = coque connectée, menu mobile = dialogue avec piège de focus.
+- `components/ui/` : `Toast` (`useToast().success/error`, erreurs persistantes `role="alert"`),
+  `ConfirmDialog` (`await useConfirm()({title, message, confirmLabel})`, `role="alertdialog"`,
+  focus initial sur Annuler), `Skeleton`, `States` (`EmptyState` avec action, `ErrorState` avec
+  Réessayer), `Charts` (`BarList`, `SplitBar`, `StatTile`, maison : pas de bibliothèque),
+  `Avatar` (initiales, teinte du rôle), `useFocusTrap`, `useAsync`. Providers dans `AppRoutes.jsx`.
+  **Jamais de `window.confirm` / `alert`** ; retours d'action en toasts, erreurs de saisie sous les champs.
+- Tableau de bord `/` (`pages/DashboardPage.jsx`, données `dashboard/dashboardData.js`) : comptes =
+  `totalElements` des listes filtrées (`size=1`), aucun endpoint dédié. Limites : pas de filtre
+  « affecté à moi » côté API (≤ 100 + 100 lus, « ≥ N » au-delà) ; liste triée par création.
+- Détail : `claims/lifecycle.js` (`lifecycleOf`, `ageOf`) + `components/claims/ClaimLifecycle.jsx`
+  (rejet à part). `claimRef(id)` → `R-0042` (affichage seulement). Listes : UN seul `<table>` avec
+  rôles ARIA explicites, cartes sous `md` via `max-md:` (jamais de double rendu : les tests
+  cherchent des liens uniques) ; lien du titre étendu à la ligne (`after:absolute`).
+- Pages chargées à la demande (`React.lazy` dans AppRoutes, `Suspense` dans les layouts) sauf
+  connexion / inscription. Tests : 82 (dont `layout`, `dashboard`, `detail`).
+- Audit Lighthouse (mobile, build, API simulée hors dépôt) : accessibilité 100, bonnes pratiques
+  100, SEO 100, performance 98-100, clair et sombre (avant : accessibilité 90 sur le détail, SEO 91).
 
 ## JWT (contrat partagé entre auth-service et la gateway)
 - HS256 ; clé = octets UTF-8 de `JWT_SECRET` (≥ 32 caractères, aucune valeur par défaut).
@@ -320,7 +420,9 @@ Communication : REST synchrone (OpenFeign, URL fixe, pas d'Eureka) claim-service
   `POSTGRES_HOST` (facultatif, défaut localhost), `JWT_SECRET`, `JWT_EXPIRATION`, `ADMIN_EMAIL`,
   `ADMIN_PASSWORD`, `ADMIN_NAME`, `CLAIMS_STORAGE_DIR` (facultatif, pièces jointes, hors dépôt),
   `AI_SERVICE_API_KEY` (clé partagée service IA ↔ claim-service, ≥ 16 car.), `AI_SERVICE_URL`,
-  `AI_SERVICE_HOST`, `AI_SERVICE_PORT` (facultatifs).
+  `AI_SERVICE_HOST`, `AI_SERVICE_PORT` (facultatifs), `RABBITMQ_USER`, `RABBITMQ_PASSWORD`
+  (obligatoires pour Compose, `:?`), `RABBITMQ_PORT`, `RABBITMQ_MANAGEMENT_PORT`, `RABBITMQ_HOST`.
+  `spring.rabbitmq.*` est dans `config-repo/application.yml` (partagé ; défauts guest si absent).
 - Ne jamais demander ces valeurs dans le chat ni les écrire dans `.env` : l'utilisateur remplit `.env`.
 
 ## Stack et versions
@@ -330,19 +432,24 @@ Communication : REST synchrone (OpenFeign, URL fixe, pas d'Eureka) claim-service
 
 ## Exécution locale (exigé par le cahier des charges v2 : §6 Portabilité, §9 Outils, §11 Livrables)
 - **Docker Compose sert uniquement aux bases de données et au broker de messages** (PostgreSQL,
-  plus tard RabbitMQ), jamais aux services. Variables dans `.env` (modèle : `.env.example`, non versionné).
+  RabbitMQ `rabbitmq:4.1-management-alpine`, conteneur `reclamations-rabbitmq`, hostname fixe,
+  volume `rabbitmq-data`, ports 5672 / 15672), jamais aux services. Variables dans `.env` (modèle : `.env.example`, non versionné).
 - **Les services ne sont PAS conteneurisés** (aucun Dockerfile de service) : ils s'exécutent
   directement avec Maven (`mvnw spring-boot:run` ou l'IDE), Python (uvicorn) et Node (npm).
 - Livrable : « application exécutable en local, avec un guide de lancement (README) » → tenir
   `README.md` à jour à chaque nouveau service (commande de lancement, port, URL de vérification).
-- Ordre de démarrage : `docker compose up -d postgres` → config-server → discovery-service →
-  api-gateway → auth-service → claim-service → service IA (`cd ai-classifier-service;
+- Ordre de démarrage : `docker compose up -d postgres rabbitmq` → config-server → discovery-service →
+  api-gateway → auth-service → claim-service → notification-service → service IA (`cd ai-classifier-service;
   .\venv\Scripts\python.exe -m api`, ordre indifférent : absent = classement manuel) → autres
   services → frontend (`npm run dev`).
 - Une base PostgreSQL par service, créée par `docker/postgres/init/01-create-databases.sql` (une
   ligne par service ; script exécuté seulement si le volume est vide). Volume existant : rejouer le
   script, idempotent : `docker exec reclamations-postgres sh -c 'psql -v ON_ERROR_STOP=1 -U $POSTGRES_USER
   -d postgres -f /docker-entrypoint-initdb.d/01-create-databases.sql'` (auth_db et claim_db existent).
+  Forme par l'entrée standard (demandée par l'utilisateur ; PS 5.1 ajoute un BOM → `tr` le retire) :
+  `"SELECT 'CREATE DATABASE notification_db' WHERE NOT EXISTS (SELECT FROM pg_database WHERE
+  datname = 'notification_db')\gexec" | docker exec -i reclamations-postgres sh -c 'tr -d
+  ''\357\273\277'' | psql -v ON_ERROR_STOP=1 -U $POSTGRES_USER -d postgres'` (README).
   Un seul utilisateur PostgreSQL (`POSTGRES_USER`) pour toutes les bases en développement.
 
 ## Conventions
@@ -373,26 +480,28 @@ discovery-service/   serveur Eureka
 api-gateway/         Spring Cloud Gateway (réactif) — routes, CORS, journalisation
 auth-service/        comptes, login JWT, rôles, administration des utilisateurs
 claim-service/       réclamations, statuts, commentaires, affectations, pièces jointes
+notification-service/ notifications dans l'application (consomme RabbitMQ), API /api/notifications
 frontend/            React (Vite, Tailwind) — npm, hors Maven
 ai-classifier-service/ Python (venv) : data/, classifier/, model/, reports/, predict.py, tests/
 docs/                cahier des charges et conception
-scripts/             scripts de test manuels (test-claim-service.ps1, PowerShell 5.1, via la gateway)
+scripts/             scripts de test manuels (test-claim-service.ps1, test-notifications.ps1 ; PowerShell 5.1, via la gateway)
 docker/postgres/init scripts SQL de création des bases (une par service)
-docker-compose.yml   PostgreSQL (puis RabbitMQ) uniquement
+docker-compose.yml   PostgreSQL et RabbitMQ uniquement
 .env.example         modèle des variables Docker Compose
 ```
 
 ## Ordre de développement prévu (cahier des charges §12)
 1. ✅ Socle : config-server, discovery-service, docker-compose (PostgreSQL).
 2. ✅ api-gateway (routes, CORS, logs) ; ✅ auth-service (BF1–BF5, BF21) ; ✅ vérification JWT à la gateway.
-3. ✅ claim-service sans IA (BF6–BF15, BF22, BF23) ; notification-service (BF10), stats-service
-   (BF24–BF26) + RabbitMQ.
+3. ✅ claim-service sans IA (BF6–BF15, BF22, BF23) ; ✅ 8a notification-service (BF10, backend) +
+   RabbitMQ ; à venir : 8b frontend des notifications, stats-service (BF24–BF26).
 4. ai-classifier-service : ✅ 6 (jeu de données, modèle, évaluation — 94,9 % accuracy / F1 macro
    sur le test) ; ✅ 7a (API FastAPI + intégration claim-service, BF14, BF16–BF20, backend) ;
    ✅ 7b (frontend : panneau Classification, Confirmer/Corriger, badge IA, page /admin/ia) ;
    à venir : notebook d'évaluation.
 5. Frontend React : ✅ 5a (connexion, inscription, profil, admin utilisateurs) ; ✅ 5c (pages
-   réclamations client/agent/admin, référentiels) ; à venir : tableau de bord (stats-service).
+   réclamations client/agent/admin, référentiels) ; ✅ F (refonte visuelle, tableaux de bord par
+   rôle, cycle de vie, toasts, modales) ; à venir : pages Notifications et Statistiques.
 6. Tests d'intégration, charge, évaluation du modèle.
 7. Documentation (OpenAPI/Swagger), rapport, soutenance.
 

@@ -5,7 +5,7 @@ import { tokenStorage } from '../auth/tokenStorage';
 import { CLIENT, mockApi, renderApp } from './utils';
 
 describe('Connexion', () => {
-  it('connexion réussie : stocke le jeton, lit le profil et ouvre la page profil', async () => {
+  it('connexion réussie : stocke le jeton, lit le profil et ouvre le tableau de bord', async () => {
     const fetchMock = mockApi({
       'POST /api/auth/login': { status: 200, body: { accessToken: 'jeton-test', tokenType: 'Bearer', expiresIn: 3600, user: CLIENT } },
       'GET /api/auth/me': { status: 200, body: CLIENT },
@@ -17,7 +17,7 @@ describe('Connexion', () => {
     await user.type(screen.getByLabelText('Mot de passe'), 'motdepasse123');
     await user.click(screen.getByRole('button', { name: 'Se connecter' }));
 
-    expect(await screen.findByRole('heading', { name: 'Mon profil' })).toBeInTheDocument();
+    expect(await screen.findByRole('heading', { name: 'Bonjour, Camille' })).toBeInTheDocument();
     expect(screen.getAllByText('Camille Client').length).toBeGreaterThan(0);
     expect(tokenStorage.get()).toBe('jeton-test');
 

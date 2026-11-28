@@ -2,7 +2,6 @@ import { useState } from 'react';
 import { Link, useNavigate } from 'react-router';
 import { useAuth } from '../auth/AuthContext';
 import Alert from '../components/Alert';
-import CenteredPage from '../components/CenteredPage';
 import FormField from '../components/FormField';
 import { Spinner } from '../components/PageLoader';
 import { compact, validateEmail, validateName, validatePassword } from '../utils/validation';
@@ -35,7 +34,7 @@ export default function RegisterPage() {
     setSubmitting(true);
     try {
       await register({ name: form.name.trim(), email: form.email.trim(), password: form.password });
-      navigate('/profil', { replace: true });
+      navigate('/', { replace: true });
     } catch (err) {
       const serverFieldErrors = { ...(err.fieldErrors ?? {}) };
       if (err.status === 409) serverFieldErrors.email = err.message; // email déjà utilisé
@@ -46,10 +45,10 @@ export default function RegisterPage() {
   }
 
   return (
-    <CenteredPage>
-      <div className="card">
-        <h1 className="text-2xl font-semibold text-slate-900 dark:text-slate-100">Créer un compte</h1>
-        <p className="mt-1 text-sm text-slate-600 dark:text-slate-400">Inscrivez-vous pour soumettre et suivre vos réclamations.</p>
+    <div>
+        <p className="eyebrow">Compte client</p>
+        <h1 className="mt-2 text-2xl font-semibold tracking-tight text-fg">Créer un compte</h1>
+        <p className="mt-1.5 text-sm text-fg-muted">Inscrivez-vous pour soumettre et suivre vos réclamations.</p>
 
         {error && (
           <div className="mt-4">
@@ -57,7 +56,7 @@ export default function RegisterPage() {
           </div>
         )}
 
-        <form className="mt-4 space-y-4" onSubmit={handleSubmit} noValidate>
+        <form className="mt-6 space-y-4" onSubmit={handleSubmit} noValidate>
           <FormField id="name" label="Nom complet" autoComplete="name" value={form.name}
             onChange={update('name')} error={fieldErrors.name} />
           <FormField id="email" label="Email" type="email" autoComplete="email" value={form.email}
@@ -73,13 +72,12 @@ export default function RegisterPage() {
           </button>
         </form>
 
-        <p className="mt-6 text-center text-sm text-slate-600 dark:text-slate-400">
+        <p className="mt-8 border-t border-line pt-6 text-center text-sm text-fg-muted">
           Déjà inscrit ?{' '}
-          <Link to="/connexion" className="font-medium text-indigo-600 dark:text-indigo-400 hover:underline">
+          <Link to="/connexion" className="link">
             Se connecter
           </Link>
         </p>
-      </div>
-    </CenteredPage>
+    </div>
   );
 }

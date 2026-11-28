@@ -1,0 +1,53 @@
+# Configuration centralisée de notification-service (port 8083, BF10).
+# Les ${...} sont résolus côté notification-service, depuis les variables d'environnement ou .env.
+#
+# Rôle : consomme les événements des réclamations publiés par claim-service dans RabbitMQ, calcule
+# les destinataires et enregistre les notifications ; les expose sous /api/notifications.
+# SÉCURITÉ : comme claim-service, l'appelant est identifié par les en-têtes X-User-* de la gateway.
+# Le port 8083 ne doit JAMAIS être exposé directement : seule la gateway l'est.
+
+spring:
+  datasource:
+    url: jdbc:postgresql://${POSTGRES_HOST:localhost}:${POSTGRES_PORT:5432}/notification_db
+    username: ${POSTGRES_USER}
+    password: ${POSTGRES_PASSWORD}
+  jpa:
+    open-in-view: false
+    hibernate:
+      # Le schéma est géré UNIQUEMENT par Flyway (src/main/resources/db/migration).
+      ddl-auto: validate
+  flyway:
+    enabled: true
+  # Connexion au broker : spring.rabbitmq.* dans application.yml (partagé avec claim-service).
+  rabbitmq:
+    listener:
+      simple:
+        # Une seule consommation à la fois (ordre des événements conservé), 10 messages d'avance.
+        concurrency: 1
+        prefetch: 10
+        # Broker arrêté (au démarrage ou en cours de route) : nouvelle tentative de connexion
+        # toutes les 5 s, sans bloquer le démarrage ni l'API.
+        recovery-interval: 5s
+        # Message en échec : 3 tentatives (1 s puis 2 s d'attente), puis rejet SANS remise en
+        # file → dead letter (file notification-service.claim-events.dlq).
+        default-requeue-rejected: false
+        retry:
+          enabled: true
+          max-attempts: 3
+          initial-interval: 1s
+          multiplier: 2
+          max-interval: 5s
+
+notifications:
+  messaging:
+    # Exchange topic publié par claim-service (claims.events.rabbitmq.exchange) : même nom.
+    exchange: reclamations.claims
+    queue: notification-service.claim-events
+    # Clés écoutées : les autres types (classification, retour sur l'IA…) ne notifient personne.
+    routing-keys:
+      - claim.created
+      - claim.status-changed
+      - claim.assigned
+      - claim.public-comment-added
+    dead-letter-exchange: reclamations.dead-letter
+    dead-letter-queue: notification-service.claim-events.dlq

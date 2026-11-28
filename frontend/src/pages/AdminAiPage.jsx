@@ -1,15 +1,17 @@
+import { Download, RefreshCw } from 'lucide-react';
 import { useCallback, useEffect, useState } from 'react';
 import { claimsApi } from '../api/claimsApi';
 import { saveBlob } from '../claims/attachmentRules';
 import { describeError } from '../claims/errors';
-import Alert from '../components/Alert';
-import PageLoader, { Spinner } from '../components/PageLoader';
+import { Spinner } from '../components/PageLoader';
+import { SplitBar } from '../components/ui/Charts';
+import { Skeleton, SkeletonRegion } from '../components/ui/Skeleton';
+import { EmptyState, ErrorState } from '../components/ui/States';
+import { useToast } from '../components/ui/Toast';
+import { formatRate } from '../utils/format';
 
-/** Taux (0..1) en pourcentage lisible, une décimale : 0.875 → « 87,5 % » ; null → « — ». */
-export function formatRate(value) {
-  if (value == null || Number.isNaN(Number(value))) return '—';
-  return `${new Intl.NumberFormat('fr-FR', { maximumFractionDigits: 1 }).format(Number(value) * 100)} %`;
-}
+export { formatRate };
+
 
 /**
  * Page « Intelligence artificielle » (ADMIN) : indicateurs du classement automatique
@@ -22,7 +24,7 @@ export default function AdminAiPage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
   const [exporting, setExporting] = useState(false);
-  const [exportFeedback, setExportFeedback] = useState(null);
+  const toast = useToast();
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -42,13 +44,12 @@ export default function AdminAiPage() {
 
   async function exportCsv() {
     setExporting(true);
-    setExportFeedback(null);
     try {
       const blob = await claimsApi.exportAiFeedback();
       saveBlob(blob, `ai-feedback-${new Date().toISOString().slice(0, 10)}.csv`);
-      setExportFeedback({ type: 'success', text: 'Export téléchargé.' });
+      toast.success('Export téléchargé.');
     } catch (err) {
-      setExportFeedback({ type: 'error', text: `Export impossible : ${describeError(err)}` });
+      toast.error(`Export impossible : ${describeError(err)}`);
     } finally {
       setExporting(false);
     }
@@ -58,47 +59,45 @@ export default function AdminAiPage() {
     <div className="space-y-6">
       <div className="flex flex-wrap items-start justify-between gap-4">
         <div>
-          <h1 className="text-2xl font-semibold text-slate-900 dark:text-slate-100">Intelligence artificielle</h1>
-          <p className="mt-1 max-w-2xl text-sm text-slate-600 dark:text-slate-400">
+          <h1 className="text-2xl font-semibold tracking-tight text-fg">Intelligence artificielle</h1>
+          <p className="mt-1 max-w-2xl text-sm text-fg-muted">
             Suivi du classement automatique des réclamations : ce que l’IA classe seule, ce que les agents
             confirment ou corrigent, et ce qui part en classement manuel.
           </p>
         </div>
         <div className="flex flex-wrap gap-2">
           <button type="button" className="btn-secondary" onClick={load} disabled={loading}>
+            <RefreshCw aria-hidden="true" />
             Actualiser
           </button>
           <button type="button" className="btn-primary" onClick={exportCsv} disabled={exporting}>
-            {exporting && <Spinner className="h-4 w-4" />}
+            {exporting ? <Spinner className="h-4 w-4" /> : <Download aria-hidden="true" />}
             Exporter les corrections (CSV)
           </button>
         </div>
       </div>
 
-      {exportFeedback && (
-        <Alert type={exportFeedback.type} onClose={() => setExportFeedback(null)}>{exportFeedback.text}</Alert>
-      )}
-
       {loading && !stats ? (
-        <PageLoader label="Chargement des indicateurs…" />
+        <SkeletonRegion label="Chargement des indicateurs…" className="grid gap-4 sm:grid-cols-3">
+          {[0, 1, 2, 3, 4, 5].map((i) => <Skeleton key={i} className="h-32" />)}
+        </SkeletonRegion>
       ) : error ? (
-        <div className="space-y-3">
-          <Alert type="error">Indicateurs indisponibles : {error}</Alert>
-          <button type="button" className="btn-secondary" onClick={load}>Réessayer</button>
+        <div className="card p-0">
+          <ErrorState title="Indicateurs indisponibles" message={`Indicateurs indisponibles : ${error}`} onRetry={load} />
         </div>
       ) : stats && stats.predictions === 0 ? (
-        <div className="card">
-          <p className="text-sm text-slate-600 dark:text-slate-400">
-            Aucune donnée pour l’instant : aucune réclamation n’a encore été soumise au service IA.
+        <div className="card p-0">
+          <EmptyState title="Aucune donnée pour l’instant">
+            Aucune réclamation n’a encore été soumise au service IA.
             Les indicateurs apparaîtront après les premières soumissions.
-          </p>
+          </EmptyState>
         </div>
       ) : stats ? (
         <Indicators stats={stats} />
       ) : null}
 
-      <section className="card text-sm text-slate-600 dark:text-slate-400" aria-labelledby="export-titre">
-        <h2 id="export-titre" className="text-base font-medium text-slate-900 dark:text-slate-100">À propos de l’export</h2>
+      <section className="card text-sm text-fg-muted" aria-labelledby="export-titre">
+        <h2 id="export-titre" className="card-title">À propos de l’export</h2>
         <p className="mt-2">
           Une ligne par réclamation confirmée ou corrigée : titre, description, catégorie et service proposés,
           confiance, catégorie et service retenus, décision, version du modèle, rôle de l’auteur et date. Aucune
@@ -114,6 +113,15 @@ function Indicators({ stats }) {
     <div className="space-y-6">
       <section aria-labelledby="volume-titre">
         <h2 id="volume-titre" className="sr-only">Volume</h2>
+        <div className="card mb-4">
+          <SplitBar
+            label="Issue des prédictions"
+            segments={[
+              { label: 'Classées automatiquement', value: stats.autoClassified },
+              { label: 'Classement manuel', value: stats.sentToManual },
+            ]}
+          />
+        </div>
         <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
           <StatCard label="Prédictions" value={stats.predictions}
             help="Réclamations soumises au service IA lors de leur création." />
@@ -125,7 +133,7 @@ function Indicators({ stats }) {
       </section>
 
       <section aria-labelledby="retours-titre">
-        <h2 id="retours-titre" className="mb-3 text-lg font-medium text-slate-900 dark:text-slate-100">
+        <h2 id="retours-titre" className="eyebrow mb-3">
           Retours des agents
         </h2>
         <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
@@ -139,7 +147,7 @@ function Indicators({ stats }) {
       </section>
 
       <section aria-labelledby="taux-titre">
-        <h2 id="taux-titre" className="mb-3 text-lg font-medium text-slate-900 dark:text-slate-100">Taux</h2>
+        <h2 id="taux-titre" className="eyebrow mb-3">Taux</h2>
         <div className="grid gap-4 sm:grid-cols-2">
           <StatCard label="Taux de classement automatique" value={formatRate(stats.autoClassificationRate)}
             help="Part des prédictions appliquées automatiquement (classées automatiquement ÷ prédictions)."
@@ -153,7 +161,7 @@ function Indicators({ stats }) {
       </section>
 
       <section aria-labelledby="causes-titre">
-        <h2 id="causes-titre" className="mb-3 text-lg font-medium text-slate-900 dark:text-slate-100">
+        <h2 id="causes-titre" className="eyebrow mb-3">
           Causes du classement manuel
         </h2>
         <div className="grid gap-4 sm:grid-cols-3">
@@ -172,15 +180,16 @@ function Indicators({ stats }) {
 function StatCard({ label, value, help, rate }) {
   const width = rate == null ? null : Math.max(0, Math.min(100, Number(rate) * 100));
   return (
-    <div className="card">
-      <p className="text-sm text-slate-500 dark:text-slate-400">{label}</p>
-      <p className="mt-1 text-3xl font-semibold text-slate-900 dark:text-slate-100">{value ?? '—'}</p>
+    <div className="rounded-lg border border-line bg-surface p-5 shadow-card">
+      <p className="eyebrow">{label}</p>
+      <p className="mt-3 font-mono text-3xl font-medium tabular-nums tracking-tight text-fg">{value ?? '—'}</p>
       {width != null && (
-        <div className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-slate-200 dark:bg-slate-700" aria-hidden="true">
-          <div className="h-full rounded-full bg-indigo-500 dark:bg-indigo-400" style={{ width: `${width}%` }} />
+        <div className="mt-3 h-1.5 w-full overflow-hidden rounded-full bg-surface-3" aria-hidden="true">
+          <div className="h-full rounded-full bg-chart-1" style={{ width: `${width}%` }} />
         </div>
       )}
-      <p className="mt-2 text-xs text-slate-500 dark:text-slate-400">{help}</p>
+      <p className="mt-2 text-xs text-fg-muted">{help}</p>
     </div>
   );
 }
+

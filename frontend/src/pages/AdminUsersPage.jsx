@@ -1,12 +1,21 @@
+import { RefreshCw, UserCheck, UserPlus, UserX } from 'lucide-react';
 import { useCallback, useEffect, useState } from 'react';
 import { authApi } from '../api/authApi';
 import { useAuth } from '../auth/AuthContext';
 import Alert from '../components/Alert';
 import FormField from '../components/FormField';
-import PageLoader, { Spinner } from '../components/PageLoader';
+import { Spinner } from '../components/PageLoader';
+import Avatar from '../components/ui/Avatar';
+import { useConfirm } from '../components/ui/ConfirmDialog';
+import { ListSkeleton } from '../components/ui/Skeleton';
+import { ErrorState } from '../components/ui/States';
+import { useToast } from '../components/ui/Toast';
 import { ROLE_LABELS, ROLES } from '../config';
 import { formatDate } from '../utils/format';
 import { compact, validateEmail, validateName, validatePassword } from '../utils/validation';
+
+const TH = 'px-5 py-3 text-left font-mono text-[0.6875rem] font-medium uppercase tracking-wider text-fg-subtle';
+const TD = 'px-5 py-3 align-middle max-md:p-0';
 
 /** BF21 : gestion des utilisateurs (réservée au rôle ADMIN, vérifié aussi par la gateway). */
 export default function AdminUsersPage() {
@@ -14,7 +23,8 @@ export default function AdminUsersPage() {
   const [users, setUsers] = useState([]);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState(null);
-  const [feedback, setFeedback] = useState(null);
+  const toast = useToast();
+  const confirm = useConfirm();
   const [busyId, setBusyId] = useState(null);
 
   const load = useCallback(async () => {
@@ -36,14 +46,13 @@ export default function AdminUsersPage() {
 
   async function changeRole(target, role) {
     if (role === target.role) return;
-    setFeedback(null);
     setBusyId(target.id);
     try {
       const updated = await authApi.changeRole(target.id, role);
       replaceUser(updated);
-      setFeedback({ type: 'success', text: `Rôle de ${updated.name} changé en « ${ROLE_LABELS[updated.role]} ».` });
+      toast.success(`Rôle de ${updated.name} changé en « ${ROLE_LABELS[updated.role]} ».`);
     } catch (err) {
-      setFeedback({ type: 'error', text: err.message });
+      toast.error(err.message);
     } finally {
       setBusyId(null);
     }
@@ -51,20 +60,21 @@ export default function AdminUsersPage() {
 
   async function toggleActive(target) {
     const activate = !target.active;
-    if (!activate && !window.confirm(`Désactiver le compte de ${target.name} ? Il ne pourra plus se connecter.`)) {
-      return;
+    if (!activate) {
+      const ok = await confirm({
+        title: `Désactiver le compte de ${target.name} ?`,
+        message: 'Il ne pourra plus se connecter. Vous pourrez le réactiver à tout moment.',
+        confirmLabel: 'Désactiver',
+      });
+      if (!ok) return;
     }
-    setFeedback(null);
     setBusyId(target.id);
     try {
       const updated = await authApi.changeStatus(target.id, activate);
       replaceUser(updated);
-      setFeedback({
-        type: 'success',
-        text: `Compte de ${updated.name} ${updated.active ? 'activé' : 'désactivé'}.`,
-      });
+      toast.success(`Compte de ${updated.name} ${updated.active ? 'activé' : 'désactivé'}.`);
     } catch (err) {
-      setFeedback({ type: 'error', text: err.message });
+      toast.error(err.message);
     } finally {
       setBusyId(null);
     }
@@ -72,111 +82,107 @@ export default function AdminUsersPage() {
 
   function handleCreated(created) {
     setUsers((list) => [...list, created]);
-    setFeedback({ type: 'success', text: `Compte ${ROLE_LABELS[created.role]} créé pour ${created.name}.` });
+    toast.success(`Compte ${ROLE_LABELS[created.role]} créé pour ${created.name}.`);
   }
 
   return (
     <div className="space-y-6">
       <div>
-        <h1 className="text-2xl font-semibold text-slate-900 dark:text-slate-100">Gestion des utilisateurs</h1>
-        <p className="mt-1 text-sm text-slate-600 dark:text-slate-400">
+        <h1 className="text-2xl font-semibold tracking-tight text-fg">Gestion des utilisateurs</h1>
+        <p className="mt-1 text-sm text-fg-muted">
           Créez des comptes agent ou administrateur, modifiez les rôles et activez ou désactivez les comptes.
         </p>
       </div>
 
-      {feedback && (
-        <Alert type={feedback.type} onClose={() => setFeedback(null)}>
-          {feedback.text}
-        </Alert>
-      )}
-
       <CreateUserForm onCreated={handleCreated} />
 
-      <section className="card p-0" aria-labelledby="liste-titre">
-        <div className="flex items-center justify-between border-b border-slate-200 dark:border-slate-700 px-6 py-4">
-          <h2 id="liste-titre" className="text-lg font-medium text-slate-900 dark:text-slate-100">
-            Utilisateurs {!loading && !loadError && <span className="text-slate-500 dark:text-slate-400">({users.length})</span>}
+      <section className="overflow-hidden rounded-lg border border-line bg-surface shadow-card" aria-labelledby="liste-titre">
+        <div className="flex items-center justify-between gap-3 border-b border-line px-5 py-3.5">
+          <h2 id="liste-titre" className="card-title">
+            Utilisateurs {!loading && !loadError && <span className="font-mono text-xs font-normal text-fg-subtle">({users.length})</span>}
           </h2>
-          <button type="button" className="btn-secondary" onClick={load} disabled={loading}>
+          <button type="button" className="btn-secondary btn-sm" onClick={load} disabled={loading}>
+            <RefreshCw aria-hidden="true" />
             Actualiser
           </button>
         </div>
 
         {loading ? (
-          <PageLoader label="Chargement des utilisateurs…" />
+          <ListSkeleton label="Chargement des utilisateurs…" rows={4} />
         ) : loadError ? (
-          <div className="p-6">
-            <Alert type="error">{loadError}</Alert>
-          </div>
+          <ErrorState title="Impossible de charger les utilisateurs" message={loadError} onRetry={load} />
         ) : (
-          <div className="overflow-x-auto">
-            <table className="min-w-full divide-y divide-slate-200 dark:divide-slate-700 text-sm">
-              <thead className="bg-slate-50 dark:bg-slate-950 text-left text-xs font-medium uppercase tracking-wide text-slate-500 dark:text-slate-400">
-                <tr>
-                  <th scope="col" className="px-6 py-3">Nom</th>
-                  <th scope="col" className="px-6 py-3">Email</th>
-                  <th scope="col" className="px-6 py-3">Rôle</th>
-                  <th scope="col" className="px-6 py-3">Statut</th>
-                  <th scope="col" className="px-6 py-3">Créé le</th>
-                  <th scope="col" className="px-6 py-3 text-right">Actions</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
-                {users.map((u) => {
-                  const isSelf = u.id === currentUser.id;
-                  const busy = busyId === u.id;
-                  return (
-                    <tr key={u.id}>
-                      <td className="whitespace-nowrap px-6 py-3 font-medium text-slate-900 dark:text-slate-100">
-                        {u.name} {isSelf && <span className="text-xs font-normal text-slate-500 dark:text-slate-400">(vous)</span>}
-                      </td>
-                      <td className="whitespace-nowrap px-6 py-3 text-slate-700 dark:text-slate-300">{u.email}</td>
-                      <td className="px-6 py-3">
-                        <label className="sr-only" htmlFor={`role-${u.id}`}>Rôle de {u.name}</label>
-                        <select
-                          id={`role-${u.id}`}
-                          className="input py-1"
-                          value={u.role}
-                          disabled={isSelf || busy}
-                          onChange={(e) => changeRole(u, e.target.value)}
-                        >
-                          {ROLES.map((role) => (
-                            <option key={role} value={role}>{ROLE_LABELS[role]}</option>
-                          ))}
-                        </select>
-                      </td>
-                      <td className="whitespace-nowrap px-6 py-3">
-                        <span
-                          className={`rounded-full px-2 py-0.5 text-xs font-medium ${
-                            u.active ? 'bg-emerald-100 dark:bg-emerald-900/50 text-emerald-800 dark:text-emerald-200' : 'bg-slate-200 dark:bg-slate-700 text-slate-700 dark:text-slate-300'
-                          }`}
-                        >
-                          {u.active ? 'Actif' : 'Désactivé'}
+          /* Un seul tableau ; sous md, chaque ligne devient une carte (rôles ARIA explicites). */
+          <table role="table" className="w-full text-sm max-md:block">
+            <thead role="rowgroup" className="border-b border-line bg-surface-2 max-md:sr-only">
+              <tr role="row">
+                {['Utilisateur', 'Rôle', 'Statut', 'Créé le'].map((label) => (
+                  <th key={label} role="columnheader" scope="col" className={TH}>{label}</th>
+                ))}
+                <th role="columnheader" scope="col" className={`${TH} text-right`}>Actions</th>
+              </tr>
+            </thead>
+            <tbody role="rowgroup" className="divide-y divide-line max-md:block">
+              {users.map((u) => {
+                const isSelf = u.id === currentUser.id;
+                const busy = busyId === u.id;
+                return (
+                  <tr key={u.id} role="row" className="max-md:grid max-md:grid-cols-[1fr_auto] max-md:items-center max-md:gap-3 max-md:p-4">
+                    <td role="cell" className={`${TD} max-md:col-span-2`}>
+                      <span className="flex items-center gap-3">
+                        <Avatar name={u.name} tone={u.role} />
+                        <span className="min-w-0">
+                          <span className="block truncate font-medium text-fg">
+                            {u.name} {isSelf && <span className="text-xs font-normal text-fg-subtle">(vous)</span>}
+                          </span>
+                          <span className="block truncate text-xs text-fg-muted">{u.email}</span>
                         </span>
-                      </td>
-                      <td className="whitespace-nowrap px-6 py-3 text-slate-600 dark:text-slate-400">{formatDate(u.createdAt)}</td>
-                      <td className="whitespace-nowrap px-6 py-3 text-right">
-                        {isSelf ? (
-                          <span className="text-xs text-slate-400 dark:text-slate-500">—</span>
-                        ) : (
-                          <button
-                            type="button"
-                            className={u.active ? 'btn-danger py-1' : 'btn-success py-1'}
-                            disabled={busy}
-                            onClick={() => toggleActive(u)}
-                            aria-label={`${u.active ? 'Désactiver' : 'Activer'} le compte de ${u.name}`}
-                          >
-                            {busy && <Spinner className="h-3 w-3" />}
-                            {u.active ? 'Désactiver' : 'Activer'}
-                          </button>
-                        )}
-                      </td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-          </div>
+                      </span>
+                    </td>
+                    <td role="cell" className={TD}>
+                      <label className="sr-only" htmlFor={`role-${u.id}`}>Rôle de {u.name}</label>
+                      <select
+                        id={`role-${u.id}`}
+                        className="input w-auto py-1.5"
+                        value={u.role}
+                        disabled={isSelf || busy}
+                        onChange={(e) => changeRole(u, e.target.value)}
+                      >
+                        {ROLES.map((role) => (
+                          <option key={role} value={role}>{ROLE_LABELS[role]}</option>
+                        ))}
+                      </select>
+                    </td>
+                    <td role="cell" className={`${TD} max-md:justify-self-end`}>
+                      <span className="inline-flex items-center gap-1.5 rounded-full border border-line bg-surface-2 px-2 py-0.5 text-xs font-medium text-fg">
+                        <span aria-hidden="true" className={`size-1.5 rounded-full ${u.active ? 'bg-emerald-500' : 'bg-zinc-400'}`} />
+                        {u.active ? 'Actif' : 'Désactivé'}
+                      </span>
+                    </td>
+                    <td role="cell" className={`${TD} whitespace-nowrap font-mono text-xs text-fg-muted`}>
+                      <span className="font-sans md:hidden">Créé le </span>{formatDate(u.createdAt)}
+                    </td>
+                    <td role="cell" className={`${TD} text-right max-md:justify-self-end`}>
+                      {isSelf ? (
+                        <span className="text-xs text-fg-subtle">—</span>
+                      ) : (
+                        <button
+                          type="button"
+                          className={u.active ? 'btn-secondary btn-sm text-danger' : 'btn-secondary btn-sm text-success'}
+                          disabled={busy}
+                          onClick={() => toggleActive(u)}
+                          aria-label={`${u.active ? 'Désactiver' : 'Activer'} le compte de ${u.name}`}
+                        >
+                          {busy ? <Spinner className="h-3 w-3" /> : u.active ? <UserX aria-hidden="true" /> : <UserCheck aria-hidden="true" />}
+                          {u.active ? 'Désactiver' : 'Activer'}
+                        </button>
+                      )}
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
         )}
       </section>
     </div>
@@ -225,8 +231,8 @@ function CreateUserForm({ onCreated }) {
 
   return (
     <section className="card" aria-labelledby="creation-titre">
-      <h2 id="creation-titre" className="text-lg font-medium text-slate-900 dark:text-slate-100">Créer un agent ou un administrateur</h2>
-      <p className="mt-1 text-sm text-slate-600 dark:text-slate-400">Les clients créent eux-mêmes leur compte via l'inscription.</p>
+      <h2 id="creation-titre" className="card-title flex items-center gap-2"><UserPlus aria-hidden="true" className="size-4 text-fg-subtle" />Créer un agent ou un administrateur</h2>
+      <p className="mt-1 text-sm text-fg-muted">Les clients créent eux-mêmes leur compte via l'inscription.</p>
       {error && (
         <div className="mt-4">
           <Alert type="error">{error}</Alert>
@@ -239,13 +245,13 @@ function CreateUserForm({ onCreated }) {
         <FormField id="new-password" label="Mot de passe initial" type="password" autoComplete="new-password"
           value={form.password} onChange={update('password')} error={fieldErrors.password} hint="Au moins 8 caractères." />
         <div>
-          <label htmlFor="new-role" className="mb-1 block text-sm font-medium text-slate-700 dark:text-slate-300">Rôle</label>
+          <label htmlFor="new-role" className="label">Rôle</label>
           <select id="new-role" className="input" value={form.role} onChange={update('role')}>
             <option value="AGENT">{ROLE_LABELS.AGENT}</option>
             <option value="ADMIN">{ROLE_LABELS.ADMIN}</option>
           </select>
         </div>
-        <div className="lg:pt-6">
+        <div className="lg:pt-7">
           <button type="submit" className="btn-primary w-full" disabled={saving}>
             {saving && <Spinner className="h-4 w-4" />}
             Créer le compte

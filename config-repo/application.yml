@@ -8,6 +8,19 @@ eureka:
   instance:
     prefer-ip-address: true
 
+# Broker RabbitMQ PARTAGÉ (événements des réclamations) : utilisé seulement par les services qui
+# ont spring-boot-starter-amqp (claim-service publie, notification-service consomme).
+# Identifiants lus depuis .env (RABBITMQ_USER / RABBITMQ_PASSWORD, les mêmes que Docker Compose).
+# Délai de connexion court : un broker injoignable est détecté vite (claim-service publie de toute
+# façon hors du fil de la requête, voir RabbitClaimEventPublisher).
+spring:
+  rabbitmq:
+    host: ${RABBITMQ_HOST:localhost}
+    port: ${RABBITMQ_PORT:5672}
+    username: ${RABBITMQ_USER:guest}
+    password: ${RABBITMQ_PASSWORD:guest}
+    connection-timeout: 2s
+
 management:
   endpoints:
     web:

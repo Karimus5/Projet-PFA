@@ -1,3 +1,4 @@
+import { Download, FileImage, FileText } from 'lucide-react';
 import { useState } from 'react';
 import { claimsApi } from '../../api/claimsApi';
 import { MAX_FILES_PER_CLAIM, saveBlob, validateFiles } from '../../claims/attachmentRules';
@@ -30,8 +31,8 @@ export default function AttachmentsSection({ claim, onPerform }) {
 
   return (
     <section className="card" aria-labelledby="pieces-titre">
-      <h2 id="pieces-titre" className="text-lg font-medium text-slate-900 dark:text-slate-100">
-        Pièces jointes <span className="text-slate-500 dark:text-slate-400">({attachments.length} / {MAX_FILES_PER_CLAIM})</span>
+      <h2 id="pieces-titre" className="card-title">
+        Pièces jointes <span className="font-mono text-xs font-normal text-fg-subtle">({attachments.length} / {MAX_FILES_PER_CLAIM})</span>
       </h2>
       {downloadError && (
         <div className="mt-3">
@@ -40,26 +41,29 @@ export default function AttachmentsSection({ claim, onPerform }) {
       )}
 
       {attachments.length === 0 ? (
-        <p className="mt-3 text-sm text-slate-500 dark:text-slate-400">Aucune pièce jointe.</p>
+        <p className="mt-3 rounded-md border border-dashed border-line px-4 py-5 text-center text-sm text-fg-subtle">Aucune pièce jointe.</p>
       ) : (
-        <ul className="mt-3 divide-y divide-slate-100 dark:divide-slate-800" aria-label="Liste des pièces jointes">
+        <ul className="mt-3 space-y-2" aria-label="Liste des pièces jointes">
           {attachments.map((attachment) => (
-            <li key={attachment.id} className="flex items-center justify-between gap-3 py-2">
-              <div className="min-w-0 text-sm">
-                <p className="truncate font-medium text-slate-800 dark:text-slate-200">{attachment.fileName}</p>
-                <p className="text-xs text-slate-500 dark:text-slate-400">
+            <li key={attachment.id} className="flex items-center gap-3 rounded-md border border-line bg-surface-2 px-3 py-2.5">
+              <span aria-hidden="true" className="flex size-9 shrink-0 items-center justify-center rounded-md bg-surface text-fg-muted">
+                {attachment.contentType === 'application/pdf' ? <FileText className="size-[1.125rem]" /> : <FileImage className="size-[1.125rem]" />}
+              </span>
+              <div className="min-w-0 flex-1 text-sm">
+                <p className="truncate font-medium text-fg">{attachment.fileName}</p>
+                <p className="font-mono text-[0.6875rem] text-fg-subtle">
                   {formatSize(attachment.size)} · {formatDateTime(attachment.uploadedAt)}
                 </p>
               </div>
               <button
                 type="button"
-                className="btn-secondary py-1"
+                className="btn-secondary btn-sm"
                 disabled={downloadingId === attachment.id}
                 onClick={() => download(attachment)}
                 aria-label={`Télécharger ${attachment.fileName}`}
               >
-                {downloadingId === attachment.id && <Spinner className="h-3 w-3" />}
-                Télécharger
+                {downloadingId === attachment.id ? <Spinner className="h-3 w-3" /> : <Download aria-hidden="true" />}
+                <span className="hidden sm:inline">Télécharger</span>
               </button>
             </li>
           ))}
@@ -69,7 +73,7 @@ export default function AttachmentsSection({ claim, onPerform }) {
       {canUpload ? (
         <UploadForm claim={claim} onPerform={onPerform} />
       ) : (
-        <p className="mt-3 text-xs text-slate-500 dark:text-slate-400">
+        <p className="mt-3 text-xs text-fg-subtle">
           {isOpen(claim.status)
             ? `Nombre maximal de pièces jointes atteint (${MAX_FILES_PER_CLAIM}).`
             : 'Réclamation terminée : ajout de pièces jointes impossible.'}
@@ -105,7 +109,7 @@ function UploadForm({ claim, onPerform }) {
   }
 
   return (
-    <form className="mt-4 space-y-3 border-t border-slate-200 dark:border-slate-700 pt-4" onSubmit={handleSubmit} noValidate>
+    <form className="mt-4 space-y-3 border-t border-line pt-4" onSubmit={handleSubmit} noValidate>
       <FilePicker
         id="ajout-pieces"
         label="Ajouter des pièces jointes"

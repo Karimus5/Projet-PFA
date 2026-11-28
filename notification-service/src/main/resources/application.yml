@@ -1,0 +1,17 @@
+server:
+  port: 8083
+
+spring:
+  application:
+    # Nom d'enregistrement Eureka : doit correspondre à lb://notification-service dans la gateway.
+    name: notification-service
+  config:
+    import:
+      # Base de données, RabbitMQ : config-repo/notification-service.yml + config-repo/application.yml.
+      # Non optionnel : sans sa configuration, le service ne peut pas fonctionner.
+      - configserver:${CONFIG_SERVER_URL:http://localhost:8888}
+      # Secrets locaux (POSTGRES_*, RABBITMQ_*) lus depuis le .env à la racine du monorepo :
+      # ../.env quand on lance depuis le module (mvnw), ./.env depuis l'IDE (racine).
+      # Les variables d'environnement du système restent prioritaires sur ce fichier.
+      - optional:file:../.env[.properties]
+      - optional:file:./.env[.properties]

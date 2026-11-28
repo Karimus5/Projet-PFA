@@ -17,15 +17,25 @@ export const STATUS_LABELS = {
   REJECTED: 'Rejetée',
 };
 
-export const STATUS_STYLES = {
-  NEW: 'bg-sky-100 dark:bg-sky-900/50 text-sky-800 dark:text-sky-200',
-  CLASSIFIED: 'bg-violet-100 dark:bg-violet-900/50 text-violet-800 dark:text-violet-200',
-  ASSIGNED: 'bg-indigo-100 dark:bg-indigo-900/50 text-indigo-800 dark:text-indigo-200',
-  IN_PROGRESS: 'bg-amber-100 dark:bg-amber-900/50 text-amber-800 dark:text-amber-200',
-  RESOLVED: 'bg-emerald-100 dark:bg-emerald-900/50 text-emerald-800 dark:text-emerald-200',
-  CLOSED: 'bg-slate-200 dark:bg-slate-700 text-slate-700 dark:text-slate-300',
-  REJECTED: 'bg-red-100 dark:bg-red-900/50 text-red-800 dark:text-red-200',
+/**
+ * Pastille de couleur de chaque statut (badge, barres). L'identité est toujours portée par le
+ * LIBELLÉ écrit à côté : la couleur n'est qu'un repère (accessibilité, daltonisme).
+ */
+export const STATUS_DOTS = {
+  NEW: 'bg-sky-500',
+  CLASSIFIED: 'bg-violet-500',
+  ASSIGNED: 'bg-indigo-500',
+  IN_PROGRESS: 'bg-amber-500',
+  RESOLVED: 'bg-emerald-500',
+  CLOSED: 'bg-zinc-400 dark:bg-zinc-500',
+  REJECTED: 'bg-red-500',
 };
+
+/** Étapes du cycle de vie normal, dans l'ordre (le rejet est traité à part). */
+export const LIFECYCLE = ['NEW', 'CLASSIFIED', 'ASSIGNED', 'IN_PROGRESS', 'RESOLVED', 'CLOSED'];
+
+/** Statuts « ouverts » côté traitement (pour les tableaux de bord). */
+export const OPEN_STATUSES = ['NEW', 'CLASSIFIED', 'ASSIGNED', 'IN_PROGRESS', 'RESOLVED'];
 
 /** Réclamation « ouverte » : commentaires, compléments et pièces jointes encore possibles. */
 export function isOpen(status) {

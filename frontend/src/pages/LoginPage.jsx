@@ -2,7 +2,6 @@ import { useState } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router';
 import { useAuth } from '../auth/AuthContext';
 import Alert from '../components/Alert';
-import CenteredPage from '../components/CenteredPage';
 import FormField from '../components/FormField';
 import { Spinner } from '../components/PageLoader';
 import { compact, validateEmail } from '../utils/validation';
@@ -34,7 +33,7 @@ export default function LoginPage() {
     setSubmitting(true);
     try {
       await login(form.email.trim(), form.password);
-      navigate(location.state?.from || '/profil', { replace: true });
+      navigate(location.state?.from || '/', { replace: true });
     } catch (err) {
       setFieldErrors(err.fieldErrors ?? {});
       setError(err.message);
@@ -43,17 +42,17 @@ export default function LoginPage() {
   }
 
   return (
-    <CenteredPage>
-      <div className="card">
-        <h1 className="text-2xl font-semibold text-slate-900 dark:text-slate-100">Connexion</h1>
-        <p className="mt-1 text-sm text-slate-600 dark:text-slate-400">Accédez à votre espace de suivi des réclamations.</p>
+    <div>
+        <p className="eyebrow">Espace sécurisé</p>
+        <h1 className="mt-2 text-2xl font-semibold tracking-tight text-fg">Connexion</h1>
+        <p className="mt-1.5 text-sm text-fg-muted">Accédez à votre espace de suivi des réclamations.</p>
 
         <div className="mt-4 space-y-3">
           {notice && <Alert type="info">{notice}</Alert>}
           {error && <Alert type="error">{error}</Alert>}
         </div>
 
-        <form className="mt-4 space-y-4" onSubmit={handleSubmit} noValidate>
+        <form className="mt-6 space-y-4" onSubmit={handleSubmit} noValidate>
           <FormField
             id="email"
             label="Email"
@@ -78,13 +77,12 @@ export default function LoginPage() {
           </button>
         </form>
 
-        <p className="mt-6 text-center text-sm text-slate-600 dark:text-slate-400">
+        <p className="mt-8 border-t border-line pt-6 text-center text-sm text-fg-muted">
           Pas encore de compte ?{' '}
-          <Link to="/inscription" className="font-medium text-indigo-600 dark:text-indigo-400 hover:underline">
+          <Link to="/inscription" className="link">
             Créer un compte client
           </Link>
         </p>
-      </div>
-    </CenteredPage>
+    </div>
   );
 }

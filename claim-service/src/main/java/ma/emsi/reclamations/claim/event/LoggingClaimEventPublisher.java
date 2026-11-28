@@ -5,8 +5,8 @@ import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Component;
 
 /**
- * Implémentation par défaut : journalise l'événement, sans broker. Pour brancher RabbitMQ,
- * ajouter une implémentation annotée @Primary (ou supprimer celle-ci) : rien d'autre à modifier.
+ * Journalise l'événement, sans broker. Remplacée par {@link RabbitClaimEventPublisher} (@Primary)
+ * quand RabbitMQ est activé (défaut) ; reste le publieur des tests (claims.events.rabbitmq.enabled=false).
  */
 @Component
 public class LoggingClaimEventPublisher implements ClaimEventPublisher {

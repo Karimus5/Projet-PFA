@@ -31,6 +31,11 @@ eureka:
     enabled: false
 
 claims:
+  # Pas de RabbitMQ dans les tests : seul LoggingClaimEventPublisher est actif. Les tests dédiés
+  # (event/*Rabbit*Test) l'activent vers un port fermé : aucun test ne contacte un vrai broker.
+  events:
+    rabbitmq:
+      enabled: false
   attachments:
     # Dossier temporaire propre aux tests (jamais dans le dépôt).
     storage-dir: ${java.io.tmpdir}/claim-service-tests/attachments
@@ -42,3 +47,8 @@ claims:
 # n'appelle le vrai service IA.
 ai-classifier:
   enabled: false
+
+management:
+  health:
+    rabbit:
+      enabled: false
