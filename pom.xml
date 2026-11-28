@@ -25,6 +25,7 @@
         <module>auth-service</module>
         <module>claim-service</module>
         <module>notification-service</module>
+        <module>stats-service</module>
     </modules>
 
     <properties>
