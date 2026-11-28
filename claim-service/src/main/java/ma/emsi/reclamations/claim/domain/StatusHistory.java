@@ -74,6 +74,11 @@ public class StatusHistory {
         return id;
     }
 
+    /** Id de la réclamation (sans charger la réclamation : lu sur le mandataire Hibernate). */
+    public Long idOfClaim() { // pas un getter : « claimId » perturberait les requêtes dérivées (claim.id)
+        return claim.getId();
+    }
+
     public ClaimStatus getOldStatus() {
         return oldStatus;
     }

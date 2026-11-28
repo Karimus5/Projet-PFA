@@ -12,10 +12,13 @@ import ma.emsi.reclamations.claim.security.UserRole;
  * des statuts et le titre (pas de description, de commentaire ni de pièce jointe).
  *
  * <p>Tous les champs ne quittent pas le service : {@link ClaimEventMessage} fixe ce qui est
- * envoyé au broker (ni catégorie, ni service, ni acteur, ni {@code detail}, qui peut contenir des
- * données du modèle d'IA).
+ * envoyé au broker (ni acteur, ni {@code detail}, qui peut contenir des données du modèle d'IA).
  *
- * @param eventId identifiant unique (UUID), base de l'idempotence côté consommateurs
+ * @param eventId           identifiant unique (UUID), base de l'idempotence côté consommateurs
+ * @param categoryName      nom de la catégorie actuelle (statistiques, étape 9a), null si non classée
+ * @param serviceName       nom du service actuel, null si aucun
+ * @param assignedAgentName nom de l'agent affecté (copié par l'admin à l'affectation), null sinon
+ * @param claimCreatedAt    date de création de la réclamation (statistiques : événements dans le désordre)
  */
 public record ClaimEvent(
         String eventId,
@@ -31,7 +34,11 @@ public record ClaimEvent(
         Long actorId,
         UserRole actorRole,
         Instant occurredAt,
-        String detail) {
+        String detail,
+        String categoryName,
+        String serviceName,
+        String assignedAgentName,
+        Instant claimCreatedAt) {
 
     public static ClaimEvent of(ClaimEventType type, Claim claim, ClaimStatus previousStatus, CurrentUser actor) {
         return of(type, claim, previousStatus, actor, null);
@@ -44,6 +51,10 @@ public record ClaimEvent(
                 claim.getClientId(), previousStatus, claim.getStatus(),
                 claim.getCategory() == null ? null : claim.getCategory().getId(),
                 claim.getService() == null ? null : claim.getService().getId(),
-                claim.getAssignedAgentId(), actor.id(), actor.role(), Instant.now(), detail);
+                claim.getAssignedAgentId(), actor.id(), actor.role(), Instant.now(), detail,
+                claim.getCategory() == null ? null : claim.getCategory().getName(),
+                claim.getService() == null ? null : claim.getService().getName(),
+                claim.getAssignedAgentId() == null ? null : claim.getAssignedAgentName(),
+                claim.getCreatedAt());
     }
 }

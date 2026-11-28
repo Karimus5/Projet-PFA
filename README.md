@@ -10,8 +10,9 @@ plus tard) et le **frontend React** (5173 : tableaux de bord par rôle, réclama
 Module IA (`ai-classifier-service/`, FastAPI, port 8000, localhost uniquement) : classement
 automatique des nouvelles réclamations par claim-service, avec repli vers le classement manuel.
 `notification-service` (8083, PostgreSQL `notification_db`) : notifications dans l'application
-(BF10), alimentées par les événements que claim-service publie dans **RabbitMQ** (les pages
-Notifications du frontend viendront à l'étape 8b).
+(BF10), alimentées par les événements que claim-service publie dans **RabbitMQ**.
+`stats-service` (8084, PostgreSQL `stats_db`) : statistiques pour l'administrateur (BF24-BF26),
+modèle de lecture alimenté par les mêmes événements (API seulement ; pages du frontend à venir).
 
 **Mode d'exécution :** l'application s'exécute en local. Docker Compose ne lance que les bases de
 données et le broker de messages ; les services tournent directement avec Maven (et plus tard
@@ -133,6 +134,17 @@ sa file `notification-service.claim-events` et la dead letter (onglet *Queues* d
 gestion). `NOTIFICATION-SERVICE` apparaît dans Eureka en ~30 s. Il peut démarrer avant RabbitMQ :
 il retente la connexion toutes les 5 s.
 
+**Terminal 6 bis — stats-service** (PostgreSQL avec la base `stats_db` : voir
+[PostgreSQL](#postgresql-docker-compose) si votre volume existait avant cette étape ; RabbitMQ)
+```powershell
+.\mvnw.cmd -pl stats-service spring-boot:run
+```
+Vérifier : http://localhost:8084/actuator/health → `{"status":"UP"}` (vérification locale
+uniquement ; `DOWN` tant que RabbitMQ est arrêté). Il déclare sa file `stats-service.claim-events`
+et sa dead letter ; `STATS-SERVICE` apparaît dans Eureka en ~30 s. **Première fois** : lancer la
+resynchronisation (voir [Statistiques](#statistiques-stats-service-via-la-gateway)) pour compter
+les réclamations existantes.
+
 **Terminal 7 — Service IA** (`AI_SERVICE_API_KEY` requise dans `.env` ; modèle déjà entraîné et
 versionné). Peut être lancé avant ou après claim-service : s'il est absent, les réclamations restent
 simplement en `NEW` (classement manuel).
@@ -145,8 +157,8 @@ documentation OpenAPI : http://127.0.0.1:8000/docs. Le service n'écoute que sur
 n'est pas routé par la gateway.
 
 Depuis IntelliJ : lancer `ConfigServerApplication`, `DiscoveryServiceApplication`,
-`ApiGatewayApplication`, `AuthServiceApplication`, `ClaimServiceApplication` puis
-`NotificationServiceApplication` (répertoire de travail = racine du projet).
+`ApiGatewayApplication`, `AuthServiceApplication`, `ClaimServiceApplication`,
+`NotificationServiceApplication` puis `StatsServiceApplication` (répertoire de travail = racine du projet).
 
 **Terminal 8 — Frontend React** (une fois la gateway et auth-service démarrés)
 ```powershell
@@ -381,7 +393,7 @@ Le frontend n'appelle que la passerelle. Routes définies dans `config-repo/api-
 | `/api/claims/{id}/stream` (GET) | claim-service (route `claim-stream`) | flux SSE, sans délai de réponse (étape R) |
 | `/api/claims/**` | claim-service        | disponible          |
 | `/api/notifications/**` | notification-service | disponible (jeton exigé, tous les rôles) |
-| `/api/stats/**`  | stats-service        | à venir → 503       |
+| `/api/stats/**`  | stats-service        | disponible (ADMIN seulement) |
 
 CORS autorisé pour le frontend React : http://localhost:3000 et http://localhost:5173.
 Chaque requête est tracée dans la console de la gateway : `GET /api/auth/me -> 200 (12 ms)`
@@ -394,9 +406,8 @@ de router la requête. Règles dans `config-repo/api-gateway.yml` (`gateway.secu
 | Accès                    | Routes |
 |--------------------------|--------|
 | Public (sans jeton)      | `POST /api/auth/register`, `POST /api/auth/login`, `GET /actuator/health`, toutes les pré-requêtes CORS `OPTIONS` |
-| Rôle ADMIN               | `/api/auth/admin/**`, `/api/claims/admin/**` (sinon **403**) |
+| Rôle ADMIN               | `/api/auth/admin/**`, `/api/claims/admin/**`, `/api/stats/**` (sinon **403**) |
 | Rôle AGENT ou ADMIN      | `/api/claims/categories/**`, `/api/claims/services/**` (sinon **403**) |
-| Prévu (commenté)         | `/api/stats/**` → AGENT ou ADMIN, à activer avec stats-service |
 | Jeton valide             | tout le reste, ex. `GET/PUT /api/auth/me`, le reste de `/api/claims/**` (sinon **401**) |
 
 Erreurs au même format JSON que auth-service :
@@ -508,6 +519,7 @@ Tous les chemins sont sous `/api/claims`. claim-service identifie l'appelant par
 | POST  | `/api/claims/admin/services/{id}/agents` | ADMIN | rattacher un agent `{agentId, agentName}` |
 | DELETE | `/api/claims/admin/services/{id}/agents/{agentId}` | ADMIN | détacher un agent |
 | GET   | `/api/claims/admin/ai-stats` | ADMIN | chiffres du classement automatique (tableau de bord, BF25) |
+| GET   | `/api/claims/admin/stats-snapshot?page=&size=` | ADMIN | état de chaque réclamation + dates d'étape (historique), pour la resynchronisation de stats-service ; trié par id, `size` 1-500 (200 par défaut) ; sans donnée personnelle |
 | GET   | `/api/claims/admin/ai-feedback/export` | ADMIN | export CSV des confirmations et corrections (BF20) |
 
 Données initiales : services et catégories **Facturation**, **Support technique**, **Livraison**
@@ -609,7 +621,7 @@ apostrophe (protection contre l'injection de formules dans un tableur). Pour ré
 `corrected`, `awaitingReview`, `sentToManual` (= `lowConfidence` + `unknownCategory` +
 `unavailable`), `autoClassificationRate`, `correctionRate` (corrigées / (confirmées + corrigées)).
 
-### Événements (RabbitMQ, vers notification-service puis stats-service)
+### Événements (RabbitMQ, vers notification-service et stats-service)
 Chaque action est publiée **après validation de la transaction** : `CREATED`, `STATUS_CHANGED`,
 `CLASSIFICATION_CHANGED`, `ASSIGNED`, `PUBLIC_COMMENT_ADDED`, `AUTO_CLASSIFIED`,
 `CLASSIFICATION_FEEDBACK`. Un commentaire interne ou un classement IA non appliqué ne produit
@@ -807,10 +819,13 @@ voir la section Frontend).
   ```json
   {"eventId":"0786bebe-e119-4e56-87e9-eb52eca48e9b","type":"ASSIGNED","claimId":42,
    "claimTitle":"Double facturation","previousStatus":"CLASSIFIED","status":"ASSIGNED",
-   "clientId":7,"agentId":12,"actorRole":"ADMIN","occurredAt":"2026-11-28T12:41:34.174Z"}
+   "clientId":7,"agentId":12,"actorRole":"ADMIN","occurredAt":"2026-11-28T12:41:34.174Z",
+   "categoryId":1,"categoryName":"Facturation","serviceId":1,"serviceName":"Facturation",
+   "agentName":"Agent Dupont","claimCreatedAt":"2026-11-28T10:02:11.508Z"}
   ```
-  **Rien d'autre** : ni description, ni commentaire, ni pièce jointe, ni donnée du modèle d'IA
-  (confiance, version), ni e-mail, ni identifiant de l'auteur (vérifié par un test).
+  Les six derniers champs ont été ajoutés à l'étape 9a (statistiques) ; notification-service les
+  ignore. **Rien d'autre** : ni description, ni commentaire, ni pièce jointe, ni donnée du modèle
+  d'IA (confiance, version), ni e-mail, ni identifiant de l'auteur (vérifié par un test).
 - Envoi **non bloquant** : claim-service dépose le message dans une file en mémoire (1 000 au plus)
   vidée par un fil dédié ; la requête HTTP n'attend jamais le broker. RabbitMQ arrêté → log
   `WARN RabbitMQ indisponible : événement … non publié`, la réclamation est enregistrée
@@ -883,6 +898,108 @@ réclamations et notifications de test restent en base.
 - Comme claim-service, le service fait confiance aux en-têtes de la gateway : le port **8083 ne doit
   jamais être exposé**.
 
+## Statistiques (stats-service, via la gateway)
+BF24-BF26 : tableau de bord des réclamations pour l'**administrateur** (répartitions, délais, taux,
+charge des agents, export CSV). Les indicateurs du **classement IA** restent sur
+`GET /api/claims/admin/ai-stats` (page « Intelligence artificielle ») : ils ne sont pas repris ici.
+
+**Principe** : stats-service (port **8084**, base `stats_db`) consomme les événements RabbitMQ de
+claim-service et tient un **modèle de lecture** (une ligne par réclamation). Il ne lit jamais la
+base de claim-service ; une **resynchronisation** (admin) le remplit ou le corrige depuis
+claim-service.
+
+### Modèle de lecture (`claim_stats`, Flyway V1)
+| Colonne | Contenu |
+|---------|---------|
+| `claim_id` | id de la réclamation (clé) |
+| `status` | statut courant |
+| `category_id`, `category_name`, `service_id`, `service_name` | classification courante (noms copiés) |
+| `agent_id`, `agent_name` | agent qui détient la réclamation **maintenant** |
+| `created_at` | création |
+| `in_progress_at` | **prise en charge** = PREMIER passage à « En cours » |
+| `resolved_at` | DERNIER passage à « Résolue » (réouverture puis nouvelle résolution) |
+| `closed_at`, `rejected_at` | clôture, rejet |
+| `state_at` | date de l'état enregistré (ordre des événements) |
+| `source` | `EVENT` ou `RESYNC` (dernière écriture de l'état) |
+
+Aucune donnée personnelle : ni client, ni e-mail, ni titre, ni description, ni commentaire.
+Table `processed_events` (`event_id`) : **idempotence** (un événement livré deux fois ne compte
+qu'une fois).
+
+### Événements consommés et désordre
+- File `stats-service.claim-events` liée à `claim.created`, `claim.status-changed`,
+  `claim.assigned`, `claim.classification-changed` ; dead letter
+  `stats-service.claim-events.dlq` (3 essais, puis rebut ; événement invalide → rebut direct).
+- Chaque événement porte l'**état complet** de la réclamation à sa date (enrichi à l'étape 9a :
+  catégorie, service, nom de l'agent, date de création). Un événement plus **ancien** que l'état
+  enregistré ne l'écrase pas ; les dates d'étape se cumulent quel que soit l'ordre d'arrivée
+  (première prise en charge, dernière résolution). Un `STATUS_CHANGED` reçu avant le `CREATED`
+  crée la ligne (date de création portée par l'événement).
+- Broker arrêté : le service démarre et répond ; il retente la connexion toutes les 5 s.
+
+### Resynchronisation (admin)
+`POST /api/stats/admin/resync` → `{claims, created, updated, unchanged, pages, durationMs}`.
+stats-service lit `GET /api/claims/admin/stats-snapshot?page=&size=` (claim-service, ADMIN, pages de
+200, dates d'étape tirées de l'**historique des statuts**) directement par Eureka, en relayant
+l'identité de l'admin (claim-service revérifie le rôle). Mêmes règles de fusion que les
+événements ; **idempotente** (la relancer ne change rien) ; une seule à la fois (409) ;
+claim-service indisponible → 502 (la relancer reprend tout). À lancer **une fois après
+l'installation** (réclamations antérieures au service) et après une panne de RabbitMQ.
+```powershell
+# $token = jeton d'un ADMIN (POST /api/auth/login)
+Invoke-RestMethod -Method Post http://localhost:8080/api/stats/admin/resync -Headers @{ Authorization = "Bearer $token" }
+```
+
+### API (`/api/stats`, ADMIN seulement : 403 pour un agent ou un client)
+Filtre facultatif `from` / `to` (`AAAA-MM-JJ`, bornes **incluses**, sur la date de **création**,
+fuseau `Africa/Casablanca`) ; date mal formée, hors 2000-2100 ou `from` après `to` → **400**.
+
+| Méthode + chemin | Réponse |
+|------------------|---------|
+| `GET /api/stats/overview` | `{from, to, total, open, resolved, closed, rejected, averageTakeChargeHours, takeChargeSample, averageResolutionHours, resolutionSample, resolutionRate}` |
+| `GET /api/stats/breakdown` | `{byStatus:[{status, count}] (7 statuts), byCategory:[{id, name, count}], byService:[…]}` (« Non classée » / « Non attribué » = `id` null, en dernier) |
+| `GET /api/stats/timeline?granularity=day\|week` | `{from, to, granularity, points:[{start, created, resolved}]}` ; 30 derniers jours par défaut ; 366 points au plus (sinon 400) |
+| `GET /api/stats/agents` | `{agents:[{agentId, agentName, assigned, byStatus, openNow, averageResolutionHours, resolutionSample}]}` |
+| `GET /api/stats/export.csv` | CSV (BF26) |
+| `POST /api/stats/admin/resync` | resynchronisation (voir plus haut) |
+
+Définitions : **ouvertes** = NEW, CLASSIFIED, ASSIGNED, IN_PROGRESS ; **délai de prise en charge** =
+création → premier « En cours » ; **délai de résolution** = création → dernière résolution, pour les
+réclamations RESOLVED ou CLOSED ; **taux de résolution** = (résolues + clôturées) / total ; délais en
+heures (une décimale), `null` sans donnée (aucune division par zéro). **Par agent** : agent qui
+détient la réclamation maintenant (une réclamation réaffectée compte pour le nouvel agent) ;
+`openNow` = sa charge actuelle (ASSIGNED + IN_PROGRESS), **toutes périodes confondues**.
+
+**Export CSV** : RFC 4180, UTF-8, colonnes `section,element,indicateur,valeur` (période, vue
+d'ensemble, statuts, catégories, services, agents) ; valeur commençant par `= + - @` préfixée d'une
+apostrophe (pas de formule exécutée par le tableur) ; **aucune donnée personnelle** : agents
+désignés par leur numéro (« Agent n° 12 »), jamais par leur nom.
+
+### Script de test (`scripts/test-stats.ps1`)
+Services lancés (stats-service compris) : resynchronisation, comparaison de `/api/stats` avec les
+listes de claim-service (total et chaque statut), trois réclamations de test (clôture, réaffectation,
+rejet), mise à jour par les événements, droits (403 / 401), validation de la période, export CSV,
+resynchronisation idempotente. Identifiants lus dans `.env` sans être affichés ; comptes de test
+`stats.*@test.ma` désactivés à la fin ; les réclamations de test restent (et comptent dans les
+statistiques).
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts\test-stats.ps1
+```
+
+### Limites connues
+- **Écart possible** entre le modèle de lecture et claim-service si un événement est perdu
+  (RabbitMQ arrêté pendant une action : claim-service n'a pas de boîte d'envoi) → lancer la
+  **resynchronisation**, qui corrige.
+- Une modification faite **pendant** une resynchronisation peut être prise dans le mauvais ordre :
+  la relancer suffit.
+- La première resynchronisation après des événements aligne les dates d'étape sur l'historique
+  de claim-service (différence de quelques millisecondes avec la date de l'événement).
+- Agrégats calculés en mémoire à partir des lignes de la période : adapté à quelques dizaines de
+  milliers de réclamations (au-delà, passer à des agrégats SQL).
+- `processed_events` n'est jamais purgée (une ligne par événement).
+- Comme les autres services, stats-service fait confiance aux en-têtes de la gateway : le port
+  **8084 ne doit jamais être exposé**.
+
 ## Module IA de classification (`ai-classifier-service/`)
 Classe une réclamation (titre + description, en français) dans une catégorie (Facturation, Support
 technique, Livraison) ; le service se déduit de la catégorie (BF16, BF17). Fournit un score de
@@ -954,7 +1071,7 @@ docker compose down             # arrêter (données conservées)
 docker compose down -v          # arrêter ET supprimer les données (le script d'init sera rejoué)
 ```
 Une base par service, créée au premier démarrage par `docker/postgres/init/01-create-databases.sql`
-(`auth_db`, `claim_db`, `notification_db`).
+(`auth_db`, `claim_db`, `notification_db`, `stats_db`).
 
 **Créer seulement `notification_db` sur un conteneur existant** (idempotent, sans toucher aux
 autres bases ni aux données). La requête passe par l'**entrée standard** de psql, sans guillemets
@@ -964,6 +1081,11 @@ répondrait sinon « syntax error ») :
 "SELECT 'CREATE DATABASE notification_db' WHERE NOT EXISTS (SELECT FROM pg_database WHERE datname = 'notification_db')\gexec" | docker exec -i reclamations-postgres sh -c 'tr -d ''\357\273\277'' | psql -v ON_ERROR_STOP=1 -U $POSTGRES_USER -d postgres'
 ```
 Résultat attendu : `CREATE DATABASE` (rien si la base existe déjà).
+
+**Créer seulement `stats_db`** (étape 9a), même forme :
+```powershell
+"SELECT 'CREATE DATABASE stats_db' WHERE NOT EXISTS (SELECT FROM pg_database WHERE datname = 'stats_db')\gexec" | docker exec -i reclamations-postgres sh -c 'tr -d ''\357\273\277'' | psql -v ON_ERROR_STOP=1 -U $POSTGRES_USER -d postgres'
+```
 
 **Volume déjà existant** (le script d'init n'est joué qu'avec un volume vide) : rejouer le script
 dans le conteneur. Il est **idempotent** : il ne crée que les bases manquantes et ne touche ni à
@@ -1002,6 +1124,7 @@ api-gateway/          Spring Cloud Gateway — port 8080
 auth-service/         comptes, JWT, rôles — port 8081 (base auth_db)
 claim-service/        réclamations, statuts, commentaires, affectations, pièces jointes — port 8082 (base claim_db)
 notification-service/ notifications dans l'application (RabbitMQ) — port 8083 (base notification_db)
+stats-service/        statistiques (RabbitMQ, modèle de lecture) — port 8084 (base stats_db)
 frontend/             React + Vite + Tailwind — port 5173
 ai-classifier-service/ module IA (Python) : jeu de données, modèle, évaluation, API FastAPI — port 8000
 docker/postgres/init/ création des bases PostgreSQL (une par service)

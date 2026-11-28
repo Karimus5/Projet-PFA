@@ -101,9 +101,11 @@ gateway:
       # notification-service (/api/notifications/**) : aucune règle de rôle, les trois rôles y ont
       # accès ; le jeton valide suffit (règle par défaut) et le service ne renvoie que les
       # notifications de l'appelant (X-User-Id).
-      # Règles prévues pour les prochains services (décommenter au moment de leur création) :
-      # - path: /api/stats/**
-      #   roles: [AGENT, ADMIN]
+      # stats-service (étape 9a, BF24-BF26) : statistiques réservées aux ADMINISTRATEURS (le
+      # cahier des charges : « l'administrateur consulte les statistiques ») ; stats-service
+      # revérifie le rôle (403). Les indicateurs IA restent sous /api/claims/admin/ai-stats.
+      - path: /api/stats/**
+        roles: [ADMIN]
 
 management:
   endpoints:

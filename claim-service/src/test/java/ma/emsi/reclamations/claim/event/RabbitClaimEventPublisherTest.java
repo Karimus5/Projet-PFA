@@ -47,7 +47,8 @@ class RabbitClaimEventPublisherTest {
     private static ClaimEvent sensitiveEvent(ClaimEventType type) {
         return new ClaimEvent("6f1c5f0e-1111-4c2a-9d7e-0123456789ab", type, 42L, "Colis jamais arrivé", 7L,
                 ClaimStatus.NEW, ClaimStatus.CLASSIFIED, 3L, 4L, 12L, 99L, UserRole.SYSTEM,
-                Instant.parse("2026-11-28T10:15:30Z"), "confidence=0.92;model=v1.0.0");
+                Instant.parse("2026-11-28T10:15:30Z"), "confidence=0.92;model=v1.0.0",
+                "Livraison", "Service Livraison", "Agent Dupont", Instant.parse("2026-11-28T10:15:00Z"));
     }
 
     @Test
@@ -66,7 +67,9 @@ class RabbitClaimEventPublisherTest {
         Set<String> fields = new HashSet<>();
         node.fieldNames().forEachRemaining(fields::add);
         assertThat(fields).containsExactlyInAnyOrder("eventId", "type", "claimId", "claimTitle", "previousStatus",
-                "status", "clientId", "agentId", "actorRole", "occurredAt");
+                "status", "clientId", "agentId", "actorRole", "occurredAt",
+                // étape 9a (statistiques) : référentiels, nom de l'agent, date de création
+                "categoryId", "categoryName", "serviceId", "serviceName", "agentName", "claimCreatedAt");
         assertThat(node.get("eventId").asText()).isEqualTo("6f1c5f0e-1111-4c2a-9d7e-0123456789ab");
         assertThat(node.get("type").asText()).isEqualTo("AUTO_CLASSIFIED");
         assertThat(node.get("claimTitle").asText()).isEqualTo("Colis jamais arrivé");
@@ -76,9 +79,14 @@ class RabbitClaimEventPublisherTest {
         assertThat(node.get("agentId").asLong()).isEqualTo(12L);
         assertThat(node.get("actorRole").asText()).isEqualTo("SYSTEM");
         assertThat(node.get("occurredAt").asText()).isEqualTo("2026-11-28T10:15:30Z");
-        // Ni donnée du modèle, ni auteur, ni catégorie / service, ni e-mail.
-        assertThat(body).doesNotContain("confidence", "model", "detail", "actorId", "categoryId", "serviceId",
-                "99", "@");
+        assertThat(node.get("categoryId").asLong()).isEqualTo(3L);
+        assertThat(node.get("categoryName").asText()).isEqualTo("Livraison");
+        assertThat(node.get("serviceId").asLong()).isEqualTo(4L);
+        assertThat(node.get("serviceName").asText()).isEqualTo("Service Livraison");
+        assertThat(node.get("agentName").asText()).isEqualTo("Agent Dupont");
+        assertThat(node.get("claimCreatedAt").asText()).isEqualTo("2026-11-28T10:15:00Z");
+        // Ni donnée du modèle, ni auteur, ni e-mail.
+        assertThat(body).doesNotContain("confidence", "model", "detail", "actorId", "99", "@");
     }
 
     @Test

@@ -58,6 +58,8 @@ class ApiGatewayApplicationTests {
     private WebTestClient webClient;
 
     private final String clientToken = TestTokens.valid(10, "client@test.local", "CLIENT");
+    // /api/stats/** est réservé aux administrateurs (étape 9a) : jeton admin pour tester le 503.
+    private final String adminToken = TestTokens.valid(11, "admin@test.local", "ADMIN");
 
     @BeforeEach
     void resetStubs() {
@@ -90,7 +92,7 @@ class ApiGatewayApplicationTests {
     @Test
     void returns503WhenServiceHasNoInstance() {
         webClient.get().uri("/api/stats/test")
-                .header(HttpHeaders.AUTHORIZATION, "Bearer " + clientToken)
+                .header(HttpHeaders.AUTHORIZATION, "Bearer " + adminToken)
                 .exchange()
                 .expectStatus().isEqualTo(503);
     }
@@ -137,7 +139,7 @@ class ApiGatewayApplicationTests {
     @Test
     void logsMethodPathAndStatusButNeverTheToken(CapturedOutput output) {
         webClient.get().uri("/api/stats/log-test")
-                .header(HttpHeaders.AUTHORIZATION, "Bearer " + clientToken)
+                .header(HttpHeaders.AUTHORIZATION, "Bearer " + adminToken)
                 .exchange()
                 .expectStatus().isEqualTo(503);
         webClient.get().uri("/api/claims/log-test-401").exchange().expectStatus().isUnauthorized();
@@ -145,6 +147,7 @@ class ApiGatewayApplicationTests {
         assertThat(output)
                 .contains("GET /api/stats/log-test -> 503")
                 .contains("GET /api/claims/log-test-401 -> 401")
-                .doesNotContain(clientToken);
+                .doesNotContain(clientToken)
+                .doesNotContain(adminToken);
     }
 }

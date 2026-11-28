@@ -1,0 +1,62 @@
+# Configuration centralisée de stats-service (port 8084, BF24-BF26).
+# Les ${...} sont résolus côté stats-service, depuis les variables d'environnement ou .env.
+#
+# Rôle : consomme les événements des réclamations publiés par claim-service dans RabbitMQ et tient
+# un modèle de lecture (une ligne par réclamation, table claim_stats) ; expose les statistiques
+# sous /api/stats (ADMIN). Les indicateurs du classement IA restent dans claim-service
+# (GET /api/claims/admin/ai-stats) : ils ne sont pas dupliqués ici.
+# SÉCURITÉ : l'appelant est identifié par les en-têtes X-User-* de la gateway. Le port 8084 ne doit
+# JAMAIS être exposé directement : seule la gateway l'est.
+
+spring:
+  datasource:
+    url: jdbc:postgresql://${POSTGRES_HOST:localhost}:${POSTGRES_PORT:5432}/stats_db
+    username: ${POSTGRES_USER}
+    password: ${POSTGRES_PASSWORD}
+  jpa:
+    open-in-view: false
+    hibernate:
+      # Le schéma est géré UNIQUEMENT par Flyway (src/main/resources/db/migration).
+      ddl-auto: validate
+  flyway:
+    enabled: true
+  # Connexion au broker : spring.rabbitmq.* dans application.yml (partagé).
+  rabbitmq:
+    listener:
+      simple:
+        # Une seule consommation à la fois, 10 messages d'avance.
+        concurrency: 1
+        prefetch: 10
+        # Broker arrêté (au démarrage ou en cours de route) : nouvelle tentative toutes les 5 s,
+        # sans bloquer le démarrage ni l'API.
+        recovery-interval: 5s
+        # Message en échec : 3 tentatives (1 s puis 2 s), puis rejet SANS remise en file → dead
+        # letter (file stats-service.claim-events.dlq).
+        default-requeue-rejected: false
+        retry:
+          enabled: true
+          max-attempts: 3
+          initial-interval: 1s
+          multiplier: 2
+          max-interval: 5s
+
+stats:
+  # Fuseau des jours et des semaines (filtres from / to, évolution dans le temps).
+  zone: Africa/Casablanca
+  messaging:
+    # Exchange topic publié par claim-service (claims.events.rabbitmq.exchange) : même nom.
+    exchange: reclamations.claims
+    queue: stats-service.claim-events
+    # Tous les événements qui changent l'état mesuré d'une réclamation. Les retours sur l'IA et
+    # les commentaires ne sont pas écoutés (pas de statistique IA ici, pas de contenu).
+    routing-keys:
+      - claim.created
+      - claim.status-changed
+      - claim.assigned
+      - claim.classification-changed
+    dead-letter-exchange: reclamations.dead-letter
+    dead-letter-queue: stats-service.claim-events.dlq
+  resync:
+    # claim-service est appelé directement par Eureka (comme la gateway), pas par la gateway.
+    claim-service-url: http://claim-service
+    page-size: 200

@@ -18,12 +18,12 @@ manuel si l'IA est indisponible ou peu confiante. Rôles : client, agent, admini
 | auth-service           | Spring Boot + Security/JWT | 8081  | auth_db        | fait     |
 | claim-service          | Spring Boot + OpenFeign + Resilience4j | 8082 | claim_db | fait (avec IA) |
 | notification-service   | Spring Boot + AMQP (RabbitMQ) | 8083 | notification_db| fait (8a API, 8b frontend) |
-| stats-service          | Spring Boot                | 8084  | stats_db       | à faire  |
+| stats-service          | Spring Boot + AMQP (RabbitMQ) | 8084 | stats_db    | fait (9a, API ; frontend à faire) |
 | ai-classifier-service  | Python / FastAPI / scikit-learn | 8000 | —        | fait (API, 127.0.0.1) |
 | frontend               | React + Vite + Tailwind    | 5173  | —              | fait (auth, admin, réclamations, IA, tableaux de bord, refonte F, notifications 8b) |
 
 Communication : REST synchrone (OpenFeign, URL fixe, pas d'Eureka) claim-service → ai-classifier-service avec timeout + disjoncteur + repli ;
-événements asynchrones RabbitMQ (exchange topic `reclamations.claims`) pour notifications (fait) et statistiques (à faire).
+événements asynchrones RabbitMQ (exchange topic `reclamations.claims`) pour notifications et statistiques (faits).
 
 ## API Gateway (point d'entrée unique, seul service appelé par le frontend)
 - Starter réactif `spring-cloud-starter-gateway-server-webflux` (nom Spring Cloud 2025.0) ;
@@ -63,7 +63,7 @@ Communication : REST synchrone (OpenFeign, URL fixe, pas d'Eureka) claim-service
     `GET /actuator/health/**` (règles par méthode : `GET /api/auth/login` exige un jeton) ;
   - `role-rules` (jeton + rôle, sinon 403), évaluées dans l'ordre : `/api/auth/admin/**` → ADMIN ;
     `/api/claims/admin/**` → ADMIN ; `/api/claims/categories/**` et `/api/claims/services/**` →
-    AGENT, ADMIN ; `/api/stats/**` → AGENT, ADMIN prévu en commentaire (à activer avec stats-service) ;
+    AGENT, ADMIN ; `/api/stats/**` → ADMIN (étape 9a ; le commentaire prévoyait AGENT, ADMIN) ;
     `/api/notifications/**` : AUCUNE règle de rôle (les 3 rôles, jeton valide suffit) ;
   - tout le reste (dont `/actuator/info`) : jeton valide, sinon 401.
   Pour une nouvelle règle : ajouter une entrée dans le YAML (rien à coder).
@@ -187,8 +187,15 @@ Communication : REST synchrone (OpenFeign, URL fixe, pas d'Eureka) claim-service
 ### Événements RabbitMQ (étape 8a, package `event`)
 - `ClaimEvent` porte `eventId` (UUID, idempotence) et `claimTitle`. `ClaimEventMessage` = contrat
   JSON envoyé (SEULS champs : eventId, type, claimId, claimTitle, previousStatus, status, clientId,
-  agentId, actorRole, occurredAt ; jamais detail/confiance IA, catégorie, service, actorId, e-mail,
-  description, commentaire). Clé = `claim.` + type en minuscules avec tirets (`claim.status-changed`).
+  agentId, actorRole, occurredAt + depuis 9a categoryId, categoryName, serviceId, serviceName,
+  agentName, claimCreatedAt ; jamais detail/confiance IA, actorId, e-mail, description,
+  commentaire). notification-service ignore les champs ajoutés (ObjectMapper de Boot).
+- Instantané pour stats-service (9a) : `StatsSnapshotService` / `StatsSnapshotController`
+  `GET /api/claims/admin/stats-snapshot?page=&size=` (ADMIN, ≤ 500, tri id) : état + dates d'étape
+  de l'historique (1er IN_PROGRESS, dernier RESOLVED / CLOSED / REJECTED) ; sans client ni titre.
+  `StatusHistoryRepository.findByClaimIdInOrderByChangedAtAscIdAsc` ; `StatusHistory.idOfClaim()`
+  (PAS `getClaimId()` : un getter « claimId » casse les requêtes dérivées `findByClaimId…`).
+  Test : `web/StatsSnapshotIntegrationTest` (ids 76 000+). Clé = `claim.` + type en minuscules avec tirets (`claim.status-changed`).
 - `RabbitEventConfig` (`claims.events.rabbitmq.enabled`, défaut true ; **false dans le .yml de
   test**) : exchange topic durable `reclamations.claims`, `Jackson2JsonMessageConverter`,
   `RabbitClaimEventPublisher` **@Primary** (remplace `LoggingClaimEventPublisher`, toujours là).
@@ -273,6 +280,42 @@ Communication : REST synchrone (OpenFeign, URL fixe, pas d'Eureka) claim-service
 - Disponibilité de RabbitMQ : `rabbitmq-diagnostics ping` répond AVANT l'ouverture du port AMQP
   (vu en réel : événements perdus ~100 ms trop tôt) → healthcheck Compose et script utilisent
   `check_port_connectivity`. Vérifié en réel le 2026-11-28 (32/32 OK avec `-BrokerDown`).
+
+## stats-service (port 8084, base stats_db) — étape 9a
+- Packages : `domain` (`ClaimStats` modèle de lecture, `ClaimStatus` avec `isOpen` / `isResolved` /
+  `isAgentWorkload`, `ProcessedEvent`, dépôts), `messaging` (`ClaimEventMessage` côté
+  consommateur, `MessagingProperties` `stats.messaging.*`, `RabbitTopologyConfig` copié de
+  notification-service, `ClaimEventListener` `@RabbitListener(id = "stats-claim-events")`),
+  `service` (`StatsIngestionService`, `StatsQueryService`, `StatsCsvExporter`, `ResyncService` +
+  `ClaimServiceClientConfig`, `Period`, `StatsProperties` `stats.zone` / `stats.resync.*`),
+  `security` et `error` (copiés de notification-service ; `CurrentUser(id, email, role)`), `web`
+  (`StatsController`, `dto/Dtos`).
+- Table `claim_stats` (une ligne par réclamation, SANS donnée personnelle) + `processed_events`
+  (idempotence, jamais purgée). Règles dans `ClaimStats` : `applyState` seulement si la date
+  ≥ `state_at` (chaque événement porte l'état COMPLET) ; `recordMilestone` : `in_progress_at` =
+  min (prise en charge = 1er IN_PROGRESS, décision utilisateur), `resolved_at` / `closed_at` /
+  `rejected_at` = max ; dates d'étape SEULEMENT depuis STATUS_CHANGED (un ASSIGNED d'une
+  réclamation déjà en cours ne déplace rien). Dates tronquées à la microseconde.
+- Clés écoutées : created, status-changed, assigned, classification-changed (les autres types
+  sont ignorés sans erreur) ; statut inconnu / champ manquant → `InvalidEventException` → DLQ.
+- Resynchronisation (décision utilisateur : lecture paginée, pas de republication RabbitMQ qui
+  notifierait) : `POST /api/stats/admin/resync` → `ResyncService` lit
+  `GET /api/claims/admin/stats-snapshot` par `RestClient` `@LoadBalanced` (`http://claim-service`)
+  en relayant X-User-Id / Email / Role de l'admin ; fusion par ligne (transaction, 3 essais sur
+  conflit `@Version`) avec les mêmes règles (état daté de max(statusChangedAt, updatedAt)) ;
+  une seule à la fois (409) ; claim-service en erreur → 502.
+- API ADMIN (gateway `/api/stats/** → ADMIN` + `StatsQueryService.requireAdmin` → 403) :
+  `overview`, `breakdown`, `timeline` (day|week, 30 j par défaut, ≤ 366 points), `agents`
+  (agent ACTUEL ; `openNow` toutes périodes), `export.csv` (agents « Agent n° id », JAMAIS de nom ;
+  anti-formules comme `AiFeedbackService.field`). `from` / `to` = jours inclus sur `created_at`,
+  fuseau `stats.zone` (Africa/Casablanca). Agrégats en mémoire (Specification + Java).
+- Pas de doublon des indicateurs IA (restent dans claim-service `ai-stats`).
+- Tests : `StatsIngestionTest` (types, idempotence, désordre, réouverture, DLQ, JSON réel,
+  topologie), `StatsApiIntegrationTest` (calculs à la main sur mai 2032, période, 400, 403/401,
+  CSV), `ResyncIntegrationTest` (WireMock comme instance `claim-service` via
+  `spring.cloud.discovery.client.simple.instances`, `page-size: 2` en test), `BrokerDownStartupTest`.
+  H2 partagée : chaque classe a ses ids / dates (1 000+ 2031, 3 000+ 2032, 5 000+ 2033).
+- Script : `scripts/test-stats.ps1`.
 
 ## ai-classifier-service (étape 6 : données + modèle ; étape 7a : API)
 - Python **3.12** (seul installé : 3.12.10, lanceur `py -3.12`), venv `ai-classifier-service/venv`
@@ -510,7 +553,8 @@ Communication : REST synchrone (OpenFeign, URL fixe, pas d'Eureka) claim-service
 - Livrable : « application exécutable en local, avec un guide de lancement (README) » → tenir
   `README.md` à jour à chaque nouveau service (commande de lancement, port, URL de vérification).
 - Ordre de démarrage : `docker compose up -d postgres rabbitmq` → config-server → discovery-service →
-  api-gateway → auth-service → claim-service → notification-service → service IA (`cd ai-classifier-service;
+  api-gateway → auth-service → claim-service → notification-service → stats-service (1re fois :
+  `POST /api/stats/admin/resync`) → service IA (`cd ai-classifier-service;
   .\venv\Scripts\python.exe -m api`, ordre indifférent : absent = classement manuel) → autres
   services → frontend (`npm run dev`).
 - Une base PostgreSQL par service, créée par `docker/postgres/init/01-create-databases.sql` (une
@@ -552,10 +596,11 @@ api-gateway/         Spring Cloud Gateway (réactif) — routes, CORS, journalis
 auth-service/        comptes, login JWT, rôles, administration des utilisateurs
 claim-service/       réclamations, statuts, commentaires, affectations, pièces jointes
 notification-service/ notifications dans l'application (consomme RabbitMQ), API /api/notifications
+stats-service/       statistiques (consomme RabbitMQ, modèle de lecture claim_stats), API /api/stats (ADMIN)
 frontend/            React (Vite, Tailwind) — npm, hors Maven
 ai-classifier-service/ Python (venv) : data/, classifier/, model/, reports/, predict.py, tests/
 docs/                cahier des charges et conception
-scripts/             scripts de test manuels (test-claim-service.ps1, test-notifications.ps1, test-live-updates.ps1 ; PowerShell 5.1, via la gateway)
+scripts/             scripts de test manuels (test-claim-service.ps1, test-notifications.ps1, test-live-updates.ps1, test-stats.ps1 ; PowerShell 5.1, via la gateway)
 docker/postgres/init scripts SQL de création des bases (une par service)
 docker-compose.yml   PostgreSQL et RabbitMQ uniquement
 .env.example         modèle des variables Docker Compose
@@ -565,7 +610,8 @@ docker-compose.yml   PostgreSQL et RabbitMQ uniquement
 1. ✅ Socle : config-server, discovery-service, docker-compose (PostgreSQL).
 2. ✅ api-gateway (routes, CORS, logs) ; ✅ auth-service (BF1–BF5, BF21) ; ✅ vérification JWT à la gateway.
 3. ✅ claim-service sans IA (BF6–BF15, BF22, BF23) ; ✅ 8a notification-service (BF10, backend) +
-   RabbitMQ ; ✅ 8b frontend des notifications ; à venir : stats-service (BF24–BF26).
+   RabbitMQ ; ✅ 8b frontend des notifications ; ✅ 9a stats-service (BF24–BF26, backend) ; à venir :
+   9b pages Statistiques du frontend.
 4. ai-classifier-service : ✅ 6 (jeu de données, modèle, évaluation — 94,9 % accuracy / F1 macro
    sur le test) ; ✅ 7a (API FastAPI + intégration claim-service, BF14, BF16–BF20, backend) ;
    ✅ 7b (frontend : panneau Classification, Confirmer/Corriger, badge IA, page /admin/ia) ;
