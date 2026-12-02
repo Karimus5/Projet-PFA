@@ -195,11 +195,12 @@ copier `frontend/.env.example` en `frontend/.env`.
 | `/admin/referentiels`     | ADMIN  | services et catégories (création, modification, suppression), agents rattachés à chaque service (choisis parmi les comptes AGENT actifs) |
 | `/admin/utilisateurs`     | ADMIN  | liste, création d'un agent ou admin, changement de rôle, activation/désactivation |
 | `/admin/ia`               | ADMIN  | « Intelligence artificielle » : indicateurs du classement automatique (`ai-stats`) en cartes expliquées, bouton « Exporter les corrections (CSV) » ; états chargement, erreur (Réessayer), aucune donnée |
+| `/admin/statistiques`     | ADMIN  | « Statistiques » (stats-service, étape 9b) : période dans l'adresse, indicateurs, répartitions, évolution, charge des agents, export CSV, resynchronisation (voir ci-dessous) |
 | `/403`, `*`               | —      | accès refusé, page introuvable |
 
 Le menu latéral s'adapte au rôle (sections Pilotage / Administration / Compte, repliable sur
-ordinateur, tiroir sur mobile) ; « Statistiques » (admin) reste un emplacement réservé marqué
-« Bientôt » (stats-service à venir). L'en-tête porte le fil d'Ariane, la **cloche des
+ordinateur, tiroir sur mobile) ; « Statistiques » (admin) mène à `/admin/statistiques`.
+L'en-tête porte le fil d'Ariane, la **cloche des
 notifications**, le bouton de thème et le menu du compte (profil, déconnexion).
 
 **Notifications (étape 8b)** — `src/notifications/`, `src/components/notifications/`,
@@ -263,6 +264,54 @@ le jeton part dans l'en-tête Authorization, jamais dans l'URL ; EventSource ne 
   retour ; accès retiré → « Réclamation introuvable » ; 401 → déconnexion habituelle ;
 - indicateur discret « En direct » / « Connexion… » / « Actualisation périodique » / « En
   pause » (`role="status"`, annoncé poliment).
+
+**Statistiques (étape 9b, backend non modifié)** — `src/pages/AdminStatsPage.jsx`, `src/stats/`
+(`period.js`, `excelCsv.js`), API `src/api/statsApi.js` (les 6 endpoints de stats-service, aucun
+autre) :
+- **Période** dans l'adresse : `?periode=7j|30j|90j` (30 jours par défaut, jusqu'à aujourd'hui
+  inclus) ou `?periode=perso&du=AAAA-MM-JJ&au=AAAA-MM-JJ`. Dates contrôlées avant tout appel
+  (format, 2000-2100, début ≤ fin, 7 ans au plus), message sous le champ. Le filtre s'applique à
+  la **date de création** ; les quatre blocs (`overview`, `breakdown`, `timeline`, `agents`) sont
+  relus ensemble à chaque changement. Évolution **par jour jusqu'à 92 jours, par semaine
+  au-delà** (le service limite à 366 points). Pas d'option « toutes périodes » (l'évolution a
+  besoin de bornes) : pour comparer avec les listes, choisir une période personnalisée qui couvre
+  tout.
+- **Indicateurs**, chacun avec sa définition : total, ouvertes (nouvelles, classées, affectées, en
+  cours), résolues, clôturées, rejetées, taux de résolution = (résolues + clôturées) / total,
+  délai moyen de **prise en charge** (création → premier passage « En cours ») et de **résolution**
+  (création → dernière résolution), en heures avec une décimale ; **« — »** (jamais 0) quand le
+  service renvoie `null` (aucune réclamation mesurable).
+- **Graphiques maison** (`components/ui/Charts.jsx`, pas de bibliothèque : 4 graphiques simples
+  ne justifient pas les ~100 Ko de Recharts) : barres par statut / catégorie / service (valeurs et
+  pourcentages écrits, infobulle) ; colonnes **créées (pleines) / résolues (hachurées)**, donc
+  sans dépendre de la couleur, infobulle par point et **tableau** des valeurs (lu par les
+  lecteurs d'écran, affichable avec « Afficher le tableau »). Les résolues de l'évolution sont
+  comptées à la date de leur dernière résolution (réclamations aujourd'hui résolues ou clôturées).
+- **Charge des agents** : tableau (agent, affectées sur la période, par statut, ouvertes
+  actuellement, délai moyen de résolution), cartes sous 768 px, barres des ouvertes. Une phrase
+  rappelle que l'indicateur sert à **répartir la charge, pas à classer les agents**, et que
+  « Ouvertes actuellement » **ignore le filtre de période**. Nom affiché à l'écran (admin)
+  **suivi du numéro** (« Agent Facturation (n° 23) », `agentId` de l'API) pour distinguer deux
+  agents de même nom ; « Agent n° 23 » si le nom est inconnu. Case **« Afficher aussi les agents
+  inactifs »** (décochée par défaut, compteur « N agents masqués ») : inactif = aucune réclamation
+  créée sur la période ET aucune ouverte ; le graphique « Ouvertes actuellement » ne montre, par
+  défaut, que les agents qui en ont au moins une. Remarque : l'API ne renvoie que les agents qui
+  ont au moins une réclamation sur la période ou une ouverte ; le compteur du tableau vaut donc
+  normalement 0 (la case sert surtout au graphique).
+- **Export CSV** : appel authentifié (Blob, jeton dans l'en-tête, jamais dans l'URL) avec la même
+  période. Le serveur renvoie de l'UTF-8 sans BOM à virgules ; le frontend l'adapte à **Excel en
+  français** (décision utilisateur) : BOM UTF-8, séparateur `;`, décimales à virgule, contenu
+  inchangé (mêmes lignes, protection contre les formules conservée). Les agents y sont désignés
+  par leur **numéro** (« Agent n° 12 »), ce que la page indique.
+- **Resynchroniser** : modale de confirmation (relit l'état du service de réclamations et corrige
+  les écarts, sans modifier de réclamation ni notifier), état « en cours », résultat (lues,
+  créées, corrigées, déjà à jour) en encadré et en toast, puis chiffres relus ; erreur (409 déjà
+  en cours, 502 claim-service indisponible) signalée, chiffres inchangés.
+- Lien vers `/admin/ia` pour le module IA (aucun indicateur IA dupliqué). États chargement
+  (squelettes), erreur (Réessayer), « Aucune donnée sur cette période » (la charge actuelle reste
+  affichée). Agent ou client sur l'adresse → page 403, aucun appel.
+- Limite : les jours des préréglages sont ceux du navigateur ; le service les interprète dans son
+  fuseau (Africa/Casablanca), identique sur une machine réglée à l'heure du Maroc.
 
 **Détail d'une réclamation** : référence `R-0042`, ancienneté (« Ouverte depuis 3 jours »,
 « Clôturée après 5 jours », dates lues dans l'historique), **barre de progression du cycle de vie**

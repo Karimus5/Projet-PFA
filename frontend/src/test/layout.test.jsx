@@ -25,15 +25,15 @@ describe('Menu latéral selon le rôle', () => {
     expect(linkNames(nav)).toEqual(expected);
   });
 
-  it('l’entrée Statistiques est réservée, sans lien ; Notifications est un lien pour tous les rôles', async () => {
+  it('l’entrée Statistiques est un lien pour l’admin ; Notifications est un lien pour tous les rôles', async () => {
     tokenStorage.set('jeton');
     mockApi({ 'GET /api/auth/me': { status: 200, body: ADMIN } });
     renderApp('/profil');
 
     await screen.findByRole('heading', { name: 'Mon profil' });
     const nav = screen.getByRole('navigation', { name: 'Navigation principale' });
-    expect(within(nav).queryByRole('link', { name: 'Statistiques' })).not.toBeInTheDocument();
-    expect(within(nav).getByText('Statistiques').closest('[aria-disabled="true"]')).not.toBeNull();
+    expect(within(nav).getByRole('link', { name: 'Statistiques' })).toHaveAttribute('href', '/admin/statistiques');
+    expect(within(nav).queryByText('Bientôt')).not.toBeInTheDocument();
     expect(within(nav).getByRole('link', { name: 'Notifications' })).toHaveAttribute('href', '/notifications');
   });
 

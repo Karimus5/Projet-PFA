@@ -37,8 +37,8 @@ export const NAV_ITEMS = [
 
   // Notifications (BF10, notification-service) : tous les rôles.
   { label: 'Notifications', to: '/notifications', roles: ALL, available: true, icon: Bell, section: 'main' },
-  // Emplacement réservé : stats-service (BF24-BF26), backend à venir.
-  { label: 'Statistiques', roles: ['ADMIN'], available: false, icon: ChartColumn, section: 'main' },
+  // Statistiques (stats-service, BF24-BF26, étape 9b) : ADMIN seulement (la gateway l'exige aussi).
+  { label: 'Statistiques', to: '/admin/statistiques', roles: ['ADMIN'], available: true, icon: ChartColumn, section: 'main' },
 
   { label: 'Référentiels', to: '/admin/referentiels', roles: ['ADMIN'], available: true, icon: FolderTree, section: 'admin' }, // BF22
   { label: 'Utilisateurs', to: '/admin/utilisateurs', roles: ['ADMIN'], available: true, icon: Users, section: 'admin' }, // BF21
@@ -81,7 +81,9 @@ export function breadcrumbsFor(pathname, role) {
     else if (second) crumbs.push({ label: /^\d+$/.test(second) ? claimRef(second) : second });
   } else if (first === 'admin') {
     crumbs.push({ label: 'Administration' });
-    const labels = { utilisateurs: 'Utilisateurs', referentiels: 'Référentiels', ia: 'Intelligence artificielle' };
+    const labels = {
+      utilisateurs: 'Utilisateurs', referentiels: 'Référentiels', ia: 'Intelligence artificielle', statistiques: 'Statistiques',
+    };
     if (second) crumbs.push({ label: labels[second] ?? second });
   } else if (first === 'profil') {
     crumbs.push({ label: 'Mon profil' });

@@ -16,6 +16,7 @@ import RegisterPage from './pages/RegisterPage';
  */
 const AdminAiPage = lazy(() => import('./pages/AdminAiPage'));
 const AdminReferencePage = lazy(() => import('./pages/AdminReferencePage'));
+const AdminStatsPage = lazy(() => import('./pages/AdminStatsPage'));
 const AdminUsersPage = lazy(() => import('./pages/AdminUsersPage'));
 const ClaimDetailPage = lazy(() => import('./pages/ClaimDetailPage'));
 const ClaimsListPage = lazy(() => import('./pages/ClaimsListPage'));
@@ -60,6 +61,7 @@ export default function AppRoutes() {
           <Route path="admin/utilisateurs" element={<AdminUsersPage />} />
           <Route path="admin/referentiels" element={<AdminReferencePage />} />
           <Route path="admin/ia" element={<AdminAiPage />} />
+          <Route path="admin/statistiques" element={<AdminStatsPage />} />
         </Route>
 
         <Route path="403" element={<ForbiddenPage />} />

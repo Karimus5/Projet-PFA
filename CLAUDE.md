@@ -18,9 +18,9 @@ manuel si l'IA est indisponible ou peu confiante. Rôles : client, agent, admini
 | auth-service           | Spring Boot + Security/JWT | 8081  | auth_db        | fait     |
 | claim-service          | Spring Boot + OpenFeign + Resilience4j | 8082 | claim_db | fait (avec IA) |
 | notification-service   | Spring Boot + AMQP (RabbitMQ) | 8083 | notification_db| fait (8a API, 8b frontend) |
-| stats-service          | Spring Boot + AMQP (RabbitMQ) | 8084 | stats_db    | fait (9a, API ; frontend à faire) |
+| stats-service          | Spring Boot + AMQP (RabbitMQ) | 8084 | stats_db    | fait (9a API, 9b frontend) |
 | ai-classifier-service  | Python / FastAPI / scikit-learn | 8000 | —        | fait (API, 127.0.0.1) |
-| frontend               | React + Vite + Tailwind    | 5173  | —              | fait (auth, admin, réclamations, IA, tableaux de bord, refonte F, notifications 8b) |
+| frontend               | React + Vite + Tailwind    | 5173  | —              | fait (auth, admin, réclamations, IA, tableaux de bord, refonte F, notifications 8b, statistiques 9b) |
 
 Communication : REST synchrone (OpenFeign, URL fixe, pas d'Eureka) claim-service → ai-classifier-service avec timeout + disjoncteur + repli ;
 événements asynchrones RabbitMQ (exchange topic `reclamations.claims`) pour notifications et statistiques (faits).
@@ -381,7 +381,7 @@ Communication : REST synchrone (OpenFeign, URL fixe, pas d'Eureka) claim-service
   `assignedClaim`, `REFERENCE_HANDLERS`).
 - Routes : `/` (tableau de bord par rôle, arrivée après connexion), `/connexion`, `/inscription`, `/profil`, `/notifications`, `/reclamations` et `/reclamations/:id` (tous
   les rôles, contenu selon le rôle), `/reclamations/nouvelle` (CLIENT), `/admin/utilisateurs`,
-  `/admin/referentiels` et `/admin/ia` (ADMIN), `/403`, `*` (404).
+  `/admin/referentiels`, `/admin/ia` et `/admin/statistiques` (ADMIN), `/403`, `*` (404).
 - **Détail en direct (étape R)** : `api/claimStream.js` (`openClaimStream` : fetch + reader,
   `Accept: text/event-stream, application/json`, jeton en en-tête ; 401 → `reportUnauthorized()`
   de `api/client.js` ; `SseParser`), `claims/useClaimLiveUpdates.js` (`LIVE_SETTINGS` modifiable
@@ -445,9 +445,39 @@ Communication : REST synchrone (OpenFeign, URL fixe, pas d'Eureka) claim-service
   `<html>` (`@custom-variant dark` dans `index.css`), `theme/theme.js` (choix en localStorage,
   sinon thème du système), `components/ThemeToggle.jsx` dans l'en-tête, script anti-flash dans
   `index.html`.
-- Future page Statistiques (réservée dans `navigation.js` avec `available: false`) : ajouter la
-  route (lazy) dans `AppRoutes.jsx`, passer l'entrée à `available: true` avec un `to`, ajouter son
-  libellé dans `breadcrumbsFor` (fait ainsi pour Notifications en 8b).
+- Nouvelle page : route (lazy) dans `AppRoutes.jsx`, entrée `available: true` avec un `to` dans
+  `navigation.js`, libellé dans `breadcrumbsFor` (fait ainsi pour Notifications 8b, Statistiques
+  9b). Plus aucune entrée « Bientôt » (`available: false` reste possible pour une page future).
+- **Statistiques (étape 9b, backend NON modifié)** — `pages/AdminStatsPage.jsx` (`/admin/statistiques`, ADMIN) :
+  - `api/statsApi.js` : SEULS les 6 endpoints de stats-service (`overview`, `breakdown`,
+    `timeline`, `agents`, `exportCsv` en blob, `resync` POST). Ne pas en inventer.
+  - `stats/period.js` : `readPeriod(searchParams, today)` → `{preset, from, to, granularity,
+    label, errors}` ; `?periode=7j|30j|90j` (défaut 30j, jusqu'à aujourd'hui, jours du
+    NAVIGATEUR) ou `perso&du=&au=` ; `validateCustom` = mêmes règles que `Period.parse` (2000-2100,
+    début ≤ fin) + `pointsFor` ≤ 366 ; `granularityFor` : day ≤ 92 jours, sinon week (semaines du
+    lundi). Période invalide → aucun appel, export désactivé. Pas d'option « toutes périodes ».
+  - Les 4 blocs relus ensemble (`Promise.all`, compteur `run` contre les réponses périmées).
+    `formatHours` : une décimale, `null` → « — » (jamais 0). Taux par `formatRate`.
+  - Graphiques : `BarList` (statut / catégorie / service / ouvertes par agent) et `ColumnChart`
+    (nouveau dans `components/ui/Charts.jsx` : 2 séries, la 2e HACHURÉE (`HATCH`), dessin
+    `aria-hidden`, infobulle par point, tableau `sr-only` affichable par `showTable`). Pas de
+    bibliothèque de graphiques (choix maintenu).
+  - Agents : tableau ARIA + cartes `max-md:` (comme les listes), statuts ASSIGNED / IN_PROGRESS /
+    RESOLVED / CLOSED, phrase « répartir la charge, pas classer » + « ignore le filtre de période ».
+    `agentLabel` = « Nom (n° id) » (homonymes), « Agent n° id » sans nom. Case « Afficher aussi
+    les agents inactifs » (état local, décochée) : tableau filtré par `isActiveAgent` (assigned > 0
+    OU openNow > 0) + compteur `agents-hidden` ; graphique limité à openNow > 0. L'API
+    (`StatsQueryService.agents`) ne renvoie JAMAIS d'agent avec assigned = 0 ET openNow = 0 :
+    le compteur du tableau vaut 0 en réel (vérifié le 2026-11-28).
+  - `stats/excelCsv.js` (décision utilisateur) : `parseCsv` (RFC 4180) → `toExcelCsv` = BOM +
+    `;` + décimales `0,6667` ; contenu et apostrophes anti-formules inchangés. `Blob.text()` retire
+    le BOM : les tests lisent les octets (`arrayBuffer`).
+  - Resynchronisation : `useConfirm` (`tone: 'default'`), `ResyncStatus` (en cours `role=status`,
+    résultat, erreur `role=alert`) + toast, puis `load()`.
+  - Tests : `test/stats.test.jsx` (18, dont homonymes et agents inactifs ; règles de période, « — », CSV Excel, indicateurs, filtre
+    et adresse, période invalide, vide, erreur + Réessayer, export authentifié, resync
+    annulation / résultat / en cours / erreur, 403 agent et client, menu). `test/setup.js` :
+    `asyncUtilTimeout` 5 s (premier chargement `React.lazy` parfois > 1 s en parallèle).
 - **Notifications (étape 8b, backend NON modifié)** :
   - `api/notificationsApi.js` : SEULS les 4 endpoints de notification-service (`list({read, page,
     size})`, `unreadCount`, `markRead(id)`, `markAllRead`). Ne pas en inventer.
@@ -510,7 +540,7 @@ Communication : REST synchrone (OpenFeign, URL fixe, pas d'Eureka) claim-service
   rôles ARIA explicites, cartes sous `md` via `max-md:` (jamais de double rendu : les tests
   cherchent des liens uniques) ; lien du titre étendu à la ligne (`after:absolute`).
 - Pages chargées à la demande (`React.lazy` dans AppRoutes, `Suspense` dans les layouts) sauf
-  connexion / inscription. Tests : 109 (dont `layout`, `dashboard`, `detail`, `notifications`, `live`).
+  connexion / inscription. Tests : 127 (dont `layout`, `dashboard`, `detail`, `notifications`, `live`, `stats`).
 - Audit Lighthouse (mobile, build, API simulée hors dépôt) : accessibilité 100, bonnes pratiques
   100, SEO 100, performance 98-100, clair et sombre (avant : accessibilité 90 sur le détail, SEO 91).
 
@@ -610,16 +640,16 @@ docker-compose.yml   PostgreSQL et RabbitMQ uniquement
 1. ✅ Socle : config-server, discovery-service, docker-compose (PostgreSQL).
 2. ✅ api-gateway (routes, CORS, logs) ; ✅ auth-service (BF1–BF5, BF21) ; ✅ vérification JWT à la gateway.
 3. ✅ claim-service sans IA (BF6–BF15, BF22, BF23) ; ✅ 8a notification-service (BF10, backend) +
-   RabbitMQ ; ✅ 8b frontend des notifications ; ✅ 9a stats-service (BF24–BF26, backend) ; à venir :
-   9b pages Statistiques du frontend.
+   RabbitMQ ; ✅ 8b frontend des notifications ; ✅ 9a stats-service (BF24–BF26, backend) ; ✅ 9b page
+   Statistiques du frontend.
 4. ai-classifier-service : ✅ 6 (jeu de données, modèle, évaluation — 94,9 % accuracy / F1 macro
    sur le test) ; ✅ 7a (API FastAPI + intégration claim-service, BF14, BF16–BF20, backend) ;
    ✅ 7b (frontend : panneau Classification, Confirmer/Corriger, badge IA, page /admin/ia) ;
    à venir : notebook d'évaluation.
 5. Frontend React : ✅ 5a (connexion, inscription, profil, admin utilisateurs) ; ✅ 5c (pages
    réclamations client/agent/admin, référentiels) ; ✅ F (refonte visuelle, tableaux de bord par
-   rôle, cycle de vie, toasts, modales) ; ✅ 8b notifications (cloche, panneau, page) ; à venir :
-   page Statistiques.
+   rôle, cycle de vie, toasts, modales) ; ✅ 8b notifications (cloche, panneau, page) ; ✅ 9b page
+   Statistiques.
 6. Tests d'intégration, charge, évaluation du modèle.
 7. Documentation (OpenAPI/Swagger), rapport, soutenance.
 
