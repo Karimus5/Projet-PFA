@@ -1,0 +1,9 @@
+# Profil « demo » (étape 10) : plateforme de DÉMONSTRATION, séparée de la base de travail.
+# Activé par SPRING_PROFILES_ACTIVE=demo (scripts/start-all.ps1 -Demo). Le Config Server sert
+# alors <service>-demo.yml et ce fichier EN PLUS des fichiers habituels (priorité au profil).
+#
+# RabbitMQ : hôte virtuel « demo » (créé par scripts/reset-demo.ps1) ; sans lui, des événements
+# restés en file d'un environnement seraient consommés par l'autre (mêmes noms de files).
+spring:
+  rabbitmq:
+    virtual-host: ${RABBITMQ_DEMO_VHOST:demo}

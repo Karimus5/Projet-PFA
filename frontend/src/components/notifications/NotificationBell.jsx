@@ -163,8 +163,9 @@ export default function NotificationBell() {
         >
           <div className="flex items-center justify-between gap-3 border-b border-line px-4 py-3">
             <h2 id={titleId} className="text-sm font-semibold text-fg">
-              Notifications
-              <span className="ml-2 font-mono text-xs font-normal text-fg-subtle">
+              Notifications{' '}
+              {/* Espace explicite : la marge seule donnait le nom accessible « Notifications3 non lues ». */}
+              <span className="ml-1.5 font-mono text-xs font-normal text-fg-subtle">
                 {degraded ? 'indisponibles' : unreadLabel(count)}
               </span>
             </h2>

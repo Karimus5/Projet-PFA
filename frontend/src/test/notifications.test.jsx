@@ -109,7 +109,8 @@ describe('Cloche des notifications', () => {
     await user.click(button);
     expect(button).toHaveAttribute('aria-expanded', 'true');
 
-    const panel = screen.getByRole('dialog', { name: /Notifications/ });
+    // Nom accessible exact (espace entre le titre et le compteur, malgré la seule marge visuelle).
+    const panel = screen.getByRole('dialog', { name: 'Notifications 1 non lue' });
     expect(panel).toHaveFocus();
     const items = await within(panel).findAllByRole('button', { name: /Votre réclamation/ });
     expect(items).toHaveLength(2);
@@ -174,7 +175,7 @@ describe('Cloche des notifications', () => {
     expect(screen.queryByRole('alert')).not.toBeInTheDocument();
 
     await user.click(button);
-    const panel = screen.getByRole('dialog', { name: /Notifications/ });
+    const panel = screen.getByRole('dialog', { name: 'Notifications indisponibles' });
     expect(await within(panel).findByRole('alert')).toHaveTextContent('Notifications indisponibles');
 
     store.down = false;

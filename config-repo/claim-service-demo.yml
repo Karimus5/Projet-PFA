@@ -1,0 +1,10 @@
+# Profil « demo » (étape 10) : base de DÉMONSTRATION claim_db_demo (jamais claim_db, la base de
+# travail). Créée et recréée à zéro par scripts/reset-demo.ps1. Voir application-demo.yml.
+spring:
+  datasource:
+    url: jdbc:postgresql://${POSTGRES_HOST:localhost}:${POSTGRES_PORT:5432}/claim_db_demo
+
+# Pièces jointes de démonstration à part (supprimées par reset-demo.ps1, jamais celles de travail).
+claims:
+  attachments:
+    storage-dir: ${CLAIMS_DEMO_STORAGE_DIR:${user.home}/reclamations-data/attachments-demo}

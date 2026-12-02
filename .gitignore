@@ -31,3 +31,20 @@ dist/
 reclamations-data/
 attachments/
 uploads/
+
+# Étape 10 : scripts de démonstration et de tests
+# - état de la plateforme lancée par scripts/start-all.ps1 (PID, mode) et journaux des services
+.run/
+# - mots de passe des comptes de démonstration (scripts/seed-demo.ps1) : NE JAMAIS VERSIONNER
+demo-accounts.local.json
+*.local.json
+# - journaux complets de scripts/run-all-tests.ps1 (le résumé reports/tests-summary.md, lui, est versionné)
+reports/logs/
+# - Playwright : rapports, traces, captures
+frontend/playwright-report/
+frontend/test-results/
+frontend/blob-report/
+frontend/playwright/.cache/
+
+# Python : caches de tests (filet de sécurité)
+.pytest_cache/

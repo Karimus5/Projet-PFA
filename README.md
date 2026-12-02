@@ -5,18 +5,65 @@ Cahier des charges : [`docs/cahier-des-charges.pdf`](docs/cahier-des-charges.pdf
 
 **État actuel :** `config-server` (8888), `discovery-service` / Eureka (8761), `api-gateway` (8080),
 `auth-service` (8081, PostgreSQL `auth_db`), `claim-service` (8082, PostgreSQL `claim_db` :
-réclamations, statuts, commentaires, affectations, pièces jointes — classement manuel, l'IA viendra
-plus tard) et le **frontend React** (5173 : tableaux de bord par rôle, réclamations, administration).
+réclamations, statuts, commentaires, affectations, pièces jointes, classement IA avec repli manuel,
+mises à jour en direct) et le **frontend React** (5173 : tableaux de bord par rôle, réclamations,
+notifications, statistiques, administration).
 Module IA (`ai-classifier-service/`, FastAPI, port 8000, localhost uniquement) : classement
 automatique des nouvelles réclamations par claim-service, avec repli vers le classement manuel.
 `notification-service` (8083, PostgreSQL `notification_db`) : notifications dans l'application
 (BF10), alimentées par les événements que claim-service publie dans **RabbitMQ**.
 `stats-service` (8084, PostgreSQL `stats_db`) : statistiques pour l'administrateur (BF24-BF26),
-modèle de lecture alimenté par les mêmes événements (API seulement ; pages du frontend à venir).
+modèle de lecture alimenté par les mêmes événements.
+Schémas d'architecture (services, événements, SSE, bases, parcours) : [`docs/architecture.md`](docs/architecture.md).
 
 **Mode d'exécution :** l'application s'exécute en local. Docker Compose ne lance que les bases de
-données et le broker de messages ; les services tournent directement avec Maven (et plus tard
-Python et Node), sans conteneur.
+données et le broker de messages ; les services tournent directement avec Maven, Python et Node,
+sans conteneur.
+
+**En bref (machine déjà installée) :**
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts\start-all.ps1 -Demo    # plateforme de démonstration
+powershell -ExecutionPolicy Bypass -File scripts\seed-demo.ps1          # données de démonstration
+# ... http://localhost:5173 ...
+powershell -ExecutionPolicy Bypass -File scripts\stop-all.ps1           # arrêt
+powershell -ExecutionPolicy Bypass -File scripts\run-all-tests.ps1      # tous les tests + reports/tests-summary.md
+```
+
+## Installation depuis zéro (machine Windows propre)
+1. **Installer les outils** (redémarrer le terminal après chaque installation pour relire le PATH) :
+   - JDK 17 ou plus (testé : OpenJDK 25), par exemple dans `%USERPROFILE%\.jdks\openjdk-25` ;
+   - Docker Desktop (WSL 2), puis le lancer une fois ;
+   - Node.js 22 LTS (≥ 22.12 ; testé 22.20) avec npm ;
+   - Python **3.12** (lanceur `py`) ;
+   - Git.
+2. **Récupérer le dépôt** puis, depuis sa racine :
+   ```powershell
+   Copy-Item .env.example .env ; notepad .env      # remplir : voir « Configuration locale » ci-dessous
+   ```
+   Générer `JWT_SECRET` et `AI_SERVICE_API_KEY` avec les commandes de la section suivante
+   (les valeurs ne sont jamais affichées ni versionnées).
+3. **Module IA** (environnement virtuel, une fois) :
+   ```powershell
+   cd ai-classifier-service
+   py -3.12 -m venv venv
+   .\venv\Scripts\python.exe -m pip install -r requirements.txt
+   cd ..
+   ```
+4. **Frontend** (une fois) :
+   ```powershell
+   cd frontend
+   npm install
+   npx playwright install chromium     # navigateur des tests de bout en bout (~150 Mo, hors dépôt)
+   cd ..
+   ```
+5. **Premier lancement** : `powershell -ExecutionPolicy Bypass -File scripts\start-all.ps1 -Demo`.
+   Le script vérifie Docker, `.env`, `JAVA_HOME`, le venv, `node_modules` et les ports, lance
+   PostgreSQL et RabbitMQ, crée les bases manquantes, puis ouvre une fenêtre par service. Le
+   premier démarrage télécharge Maven et les dépendances (plusieurs minutes).
+6. **Données de démonstration** : `powershell -ExecutionPolicy Bypass -File scripts\seed-demo.ps1`,
+   puis ouvrir http://localhost:5173.
+
+En cas de problème : voir [Dépannage](#dépannage).
 
 ## Prérequis (Windows)
 - JDK 17 ou plus récent (testé avec JDK 25), avec `JAVA_HOME` pointant dessus.
@@ -77,8 +124,142 @@ contacte RabbitMQ : la publication est désactivée ou dirigée vers un port fer
 notification-service ne démarre pas (sauf dans le test « broker arrêté », vers un port fermé).
 Frontend : `cd frontend; npm test; npm run build`.
 Module IA : `cd ai-classifier-service; .\venv\Scripts\python.exe -m pytest` (voir plus bas).
+Tout d'un coup, avec résumé : voir [Tous les tests](#tous-les-tests-run-all-testsps1).
 
-## Lancer la plateforme (dans cet ordre)
+## Démarrer et arrêter avec les scripts (étape 10)
+Scripts PowerShell 5.1 (UTF-8 avec BOM), à lancer depuis la racine du dépôt :
+
+| Script | Rôle |
+|---|---|
+| `scripts\start-all.ps1 [-Demo] [-NoAi] [-NoFrontend] [-TimeoutSec 240]` | vérifie l'environnement, lance PostgreSQL + RabbitMQ puis chaque service **dans sa fenêtre**, dans l'ordre, en attendant `/actuator/health` (ou `/health`, ou la page Vite) avant le suivant ; vérifie enfin le routage par la gateway |
+| `scripts\stop-all.ps1 [-Infra]` | arrête **uniquement** les fenêtres lancées par start-all (PID et date de démarrage enregistrés dans `.run\platform.json`) ; `-Infra` arrête aussi les conteneurs (`docker compose stop`, données conservées) |
+
+- `-Demo` : plateforme de **démonstration** (voir ci-dessous) ; sans `-Demo` : bases de travail.
+- Les vérifications ne tuent rien : un port occupé est **signalé** avec le processus qui l'occupe.
+- `JAVA_HOME` absent ou invalide → `%USERPROFILE%\.jdks\openjdk-25` est utilisé.
+- La sortie de chaque service est aussi copiée dans `.run\logs\<service>.log` (ignoré par Git).
+- Une seule plateforme à la fois (mêmes ports) : `stop-all` avant de changer de mode.
+
+## Démonstration (base séparée, étape 10)
+La démonstration utilise des données **séparées** de la base de travail (décision utilisateur :
+profil Spring `demo`) :
+
+| Élément | Travail | Démonstration |
+|---|---|---|
+| Bases PostgreSQL | `auth_db`, `claim_db`, `notification_db`, `stats_db` | `auth_db_demo`, `claim_db_demo`, `notification_db_demo`, `stats_db_demo` |
+| RabbitMQ | hôte virtuel `/` | hôte virtuel `demo` (sinon un environnement consommerait les événements restés en file de l'autre) |
+| Pièces jointes | `~/reclamations-data/attachments` | `~/reclamations-data/attachments-demo` (`CLAIMS_DEMO_STORAGE_DIR`) |
+| Configuration | `config-repo/<service>.yml` | + `config-repo/<service>-demo.yml` et `application-demo.yml` |
+
+Le profil n'est donné qu'aux 4 services qui ont une base (config-server garde son profil `native`).
+L'admin est celui du `.env`, créé dans `auth_db_demo` au premier démarrage.
+
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts\start-all.ps1 -Demo
+powershell -ExecutionPolicy Bypass -File scripts\seed-demo.ps1
+powershell -ExecutionPolicy Bypass -File scripts\shift-demo-dates.ps1   # facultatif : délais réalistes
+```
+
+- **`seed-demo.ps1`** (par l'API, refuse de tourner si la plateforme n'est pas en mode démo ;
+  `-AllowWorkDb` pour passer outre) : 6 agents (2 par service), 5 clients, 30 réclamations
+  (`scripts\demo\demo-data.json`, personnes fictives) dans tous les statuts et les 3 catégories,
+  commentaires publics et internes, un complément, 3 pièces jointes générées (PDF, PNG),
+  classements IA confirmés, corrigés et « à confirmer », classements manuels (confiance faible),
+  une réclamation rejetée, une réouverte ; puis resynchronisation des statistiques. **Idempotent**
+  (comptes et réclamations existants réutilisés, rien n'est supprimé). Les textes ont été vérifiés
+  avec le modèle v1.0.0 : l'IA classe (ou non) comme prévu. Service IA arrêté → classement manuel,
+  signalé.
+- **Comptes** : l'admin du `.env` ; agents et clients en `prenom.nom@demo-reclamations.ma`
+  (affichés à la fin du seed). Mots de passe **générés**, enregistrés dans
+  `demo-accounts.local.json` à la racine (ignoré par Git, jamais affiché) : l'ouvrir pour se
+  connecter pendant la démonstration.
+
+  | Rôle | Comptes |
+  |---|---|
+  | Agents Facturation | Karim Idrissi, Salma Ouazzani |
+  | Agents Support technique | Hamza Berrada, Imane Alaoui |
+  | Agents Livraison | Mehdi Lahlou, Rania Fassi |
+  | Clients | Sara Benali, Youssef El Amrani, Nadia Chraibi, Omar Tazi, Leila Bennani |
+- **`shift-demo-dates.ps1`** (décision utilisateur : script séparé, confirmation `OUI`) : comme tout
+  est créé en quelques secondes, les délais moyens affichent 0,0 h. Le script réécrit par SQL les
+  dates des réclamations des clients de démonstration, **uniquement** dans `claim_db_demo` et
+  `notification_db_demo` (dernière étape il y a 1 à 25 jours, étapes humaines espacées de 1 à 23 h,
+  ordre conservé), supprime leurs lignes dans `stats_db_demo` puis relance la resynchronisation.
+  Une réclamation n'est décalée qu'une fois (table témoin `demo_date_shift`). Les dates affichées
+  ne sont alors plus les dates réelles.
+- **`reset-demo.ps1`** : recrée **à zéro** les 4 bases `_demo`, l'hôte virtuel `demo` et le dossier
+  `attachments-demo` (confirmation `DEMO`, services arrêtés). Liste fixe + contrôle du suffixe
+  `_demo` : les bases de travail ne sont jamais visées.
+
+Remettre la démonstration à neuf :
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts\stop-all.ps1
+powershell -ExecutionPolicy Bypass -File scripts\reset-demo.ps1          # taper DEMO
+powershell -ExecutionPolicy Bypass -File scripts\start-all.ps1 -Demo
+powershell -ExecutionPolicy Bypass -File scripts\seed-demo.ps1
+powershell -ExecutionPolicy Bypass -File scripts\shift-demo-dates.ps1    # taper OUI
+```
+
+## Tests de bout en bout (Playwright)
+`frontend/e2e/` : 7 fichiers, parcours principaux dans un vrai navigateur (Chromium) contre la
+plateforme de **démonstration** lancée (frontend 5173 + gateway 8080) : inscription et connexion ;
+réclamation de bout en bout (client → admin → agent → client) ; refus d'accès par rôle (pages et
+API) ; notifications (RabbitMQ → cloche → détail) ; classement IA (badge client, panneau et
+confirmation admin, confiance faible) ; statistiques (période, export CSV, resynchronisation) ;
+mise à jour en direct entre deux contextes de navigateur (SSE, commentaire interne jamais visible).
+
+Pourquoi Playwright : les tests Vitest simulent l'API (jsdom) ; seuls des tests dans un vrai
+navigateur prouvent la chaîne complète (CORS, JWT, gateway, RabbitMQ, SSE). Installation :
+dépendance de développement `@playwright/test` (version exacte) + `npx playwright install chromium`
+(Chromium seul, dans le cache utilisateur, hors dépôt).
+
+```powershell
+cd frontend
+npm run test:e2e            # exige start-all.ps1 -Demo (refus sinon ; E2E_ALLOW_WORK_DB=1 pour passer outre)
+npm run test:e2e:report     # rapport HTML (frontend/playwright-report, ignoré par Git)
+```
+Chaque exécution crée ses propres comptes (`@e2e-reclamations.ma`, mots de passe aléatoires jamais
+écrits) : aucun test ne dépend du seed ni d'un autre test. Les tests IA sont ignorés si le service
+IA est arrêté. Vitest ignore `e2e/` (`include` limité à `src/`).
+
+## Tous les tests (`run-all-tests.ps1`)
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts\run-all-tests.ps1        # demande l'accord avant d'arrêter les services
+powershell -ExecutionPolicy Bypass -File scripts\run-all-tests.ps1 -Yes   # accord donné d'avance (affiché dans le résumé)
+```
+Ordre : `mvnw clean verify` (services arrêtés d'abord : sous Windows, `spring-boot:run` verrouille
+`target/`), pytest, Vitest, démarrage de la plateforme de démonstration, scripts d'intégration
+(`test-notifications`, `test-live-updates`, `test-stats`), Playwright. Résumé (tests, réussites,
+échecs, ignorés, durées, versions des outils, commit) affiché et écrit dans
+**`reports/tests-summary.md`** (versionné : preuve pour le rapport) ; journaux complets dans
+`reports/logs/` (ignoré). Options : `-SkipMaven`, `-SkipPython`, `-SkipFrontend`,
+`-SkipIntegration`, `-SkipE2E`, `-StopAfter`. `test-claim-service.ps1` n'y figure pas : il affiche
+ses résultats pour une lecture humaine, sans verdict OK/ECHEC.
+
+## Dépannage
+| Symptôme | Cause et solution |
+|---|---|
+| `java` est un Java 8, ou « JAVA_HOME is not defined correctly » | `JAVA_HOME` pointe vers un dossier supprimé. Session : `$env:JAVA_HOME = "$env:USERPROFILE\.jdks\openjdk-25"` ; permanent : *Paramètres > Variables d'environnement*. Les scripts utilisent ce JDK par défaut. |
+| `mvn` introuvable | Normal : utiliser `.\mvnw.cmd` (Maven est téléchargé par le wrapper). |
+| `npm`, `node`, `py` ou `docker` introuvable juste après une installation | PATH non relu : fermer et rouvrir le terminal (ou la session Windows). |
+| « Ports occupés » au démarrage | `start-all` liste le processus et son PID sans rien arrêter. Une plateforme lancée par les scripts : `stop-all.ps1`. Sinon fermer la fenêtre concernée, ou `Stop-Process -Id <PID>` après avoir vérifié ce que c'est. Un PostgreSQL local sur 5432 : changer `POSTGRES_PORT` dans `.env`. |
+| Docker « failed to connect to the docker API » | Docker Desktop n'est pas lancé : `start-all` tente de le lancer (3 min max) ; sinon le démarrer à la main. |
+| config-server ne démarre pas : « You need to configure a uri for the git repository » | Une variable `SPRING_PROFILES_ACTIVE` remplace son profil `native` : ne pas la définir globalement (les scripts ne la posent que pour les 4 services avec base). |
+| La gateway répond 503 juste après le démarrage | Eureka n'a pas encore propagé le service (≤ 30 s) ; `start-all` attend ce routage. |
+| Base `*_db` ou `*_db_demo` inexistante | `start-all` crée les bases manquantes (création seulement). À la main : voir [PostgreSQL](#postgresql-docker-compose). |
+| `mvnw clean` échoue : fichier verrouillé dans `target\` | Un service tourne encore : `stop-all.ps1`. |
+| `ExecutionPolicy` : « l'exécution de scripts est désactivée » | Lancer par `powershell -ExecutionPolicy Bypass -File scripts\...` (aucun changement permanent). |
+| Guillemets cassés avec `docker exec ... psql -c "..."` | PowerShell 5.1 retire les guillemets imbriqués : envoyer le SQL par l'**entrée standard** de `psql` (`... \| docker exec -i reclamations-postgres sh -c 'psql ...'`), comme le font les scripts. |
+| SQL ou JSON refusé : caractère invisible au début | PowerShell 5.1 ajoute un **BOM** (`Out-File`, `>`). Écrire avec `[IO.File]::WriteAllText(..., (New-Object Text.UTF8Encoding($false)))` ou le retirer (`tr -d '\357\273\277'`). |
+| Corps de requête invalide en envoyant un fichier | Un tableau d'octets envoyé par le pipeline devient une suite de nombres : utiliser `[byte[]]` / `,$bytes` (voir `Invoke-ApiUpload` dans `scripts\lib\Common.ps1`). |
+| Erreur HTTP sans message avec `Invoke-RestMethod` (PowerShell 5.1) | `ErrorDetails` est souvent vide : lire le flux de la réponse, ou utiliser `HttpClient` comme les scripts. |
+| Variables qui s'écrasent dans un script | PowerShell ignore la casse : `$ag` et `$AG` sont la même variable. |
+| Accents illisibles dans la console | `[Console]::OutputEncoding = [Text.Encoding]::UTF8` ; scripts enregistrés en UTF-8 **avec BOM**. |
+| Heures des journaux Maven / Spring décalées d'une heure par rapport à l'horloge du PC | Windows calcule « Morocco Standard Time » en UTC+00:00, Java (base IANA Africa/Casablanca) en UTC+01:00. `reports/tests-summary.md` donne l'heure du PC avec son fuseau et l'heure UTC, et signale l'écart. Rien à corriger dans le projet (réglage du système). |
+| Délais moyens à 0,0 h en démonstration | Normal juste après le seed : `shift-demo-dates.ps1`. |
+| Playwright : « Plateforme non lancée en mode démonstration » | Lancer `start-all.ps1 -Demo` (garde-fou volontaire). |
+
+## Lancer la plateforme à la main (dans cet ordre)
 Attendre que chaque service affiche `Started ...Application` avant de lancer le suivant.
 
 **0 — PostgreSQL et RabbitMQ** (Docker Compose ; `RABBITMQ_USER` / `RABBITMQ_PASSWORD` requis

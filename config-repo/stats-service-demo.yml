@@ -1,0 +1,5 @@
+# Profil « demo » (étape 10) : base de DÉMONSTRATION stats_db_demo (jamais stats_db, la base de
+# travail). Créée et recréée à zéro par scripts/reset-demo.ps1. Voir application-demo.yml.
+spring:
+  datasource:
+    url: jdbc:postgresql://${POSTGRES_HOST:localhost}:${POSTGRES_PORT:5432}/stats_db_demo

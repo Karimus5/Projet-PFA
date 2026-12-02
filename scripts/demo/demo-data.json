@@ -1,0 +1,236 @@
+{
+  "_comment": "Jeu de démonstration (étape 10) lu par scripts/seed-demo.ps1. Personnes fictives. Catégories : F = Facturation, S = Support technique, L = Livraison. target = statut final ; ai = confirm | correct | none (si l'IA classe) ; agent = 0 ou 1 (agent du service) ; comments.by = agent | client | admin.",
+  "domain": "demo-reclamations.ma",
+  "clients": [
+    { "key": "sara",    "name": "Sara Benali" },
+    { "key": "youssef", "name": "Youssef El Amrani" },
+    { "key": "nadia",   "name": "Nadia Chraibi" },
+    { "key": "omar",    "name": "Omar Tazi" },
+    { "key": "leila",   "name": "Leila Bennani" }
+  ],
+  "agents": [
+    { "key": "karim",  "name": "Karim Idrissi",   "service": "F" },
+    { "key": "salma",  "name": "Salma Ouazzani",  "service": "F" },
+    { "key": "hamza",  "name": "Hamza Berrada",   "service": "S" },
+    { "key": "imane",  "name": "Imane Alaoui",    "service": "S" },
+    { "key": "mehdi",  "name": "Mehdi Lahlou",    "service": "L" },
+    { "key": "rania",  "name": "Rania Fassi",     "service": "L" }
+  ],
+  "claims": [
+    { "client": "sara", "category": "F", "target": "CLOSED", "ai": "confirm", "agent": 0, "attachment": "pdf",
+      "title": "Double prélèvement sur ma facture de mars",
+      "description": "Bonjour, j'ai été débitée deux fois du montant de ma facture de mars (349 DH) sur mon compte bancaire, le 3 et le 5 avril. Je vous joins mon relevé. Merci de me rembourser le second prélèvement.",
+      "comments": [
+        { "by": "agent", "internal": true, "text": "Doublon confirmé côté banque, avoir AV-1182 émis." },
+        { "by": "agent", "internal": false, "text": "Bonjour Madame, nous avons bien identifié le double prélèvement. Le remboursement de 349 DH a été lancé et sera visible sous 5 jours ouvrés." },
+        { "by": "client", "internal": false, "text": "Merci, le remboursement est bien arrivé sur mon compte." }
+      ],
+      "resolveNote": "Remboursement du second prélèvement effectué." },
+
+    { "client": "youssef", "category": "S", "target": "CLOSED", "ai": "confirm", "agent": 0,
+      "title": "Impossible de me connecter à l'application mobile",
+      "description": "Depuis la dernière mise à jour de l'application sur mon téléphone Android, je reçois le message « identifiants incorrects » alors que mon mot de passe fonctionne sur le site web. J'ai déjà réinstallé l'application.",
+      "comments": [
+        { "by": "agent", "internal": false, "text": "Bonjour, un correctif de l'application (version 4.2.1) est disponible sur le Play Store. Pouvez-vous l'installer et nous dire si la connexion fonctionne ?" },
+        { "by": "client", "internal": false, "text": "C'est réglé avec la nouvelle version, merci." }
+      ],
+      "resolveNote": "Correctif 4.2.1 installé par le client." },
+
+    { "client": "nadia", "category": "L", "target": "CLOSED", "ai": "confirm", "agent": 0,
+      "title": "Colis livré à la mauvaise adresse",
+      "description": "Le suivi indique que ma commande a été livrée hier à 14 h, mais je n'ai rien reçu. Le nom indiqué sur la preuve de livraison n'est pas le mien et l'adresse correspond à un autre immeuble de ma rue.",
+      "comments": [
+        { "by": "agent", "internal": true, "text": "Erreur du transporteur confirmée (immeuble voisin), récupération demandée." },
+        { "by": "agent", "internal": false, "text": "Bonjour, le transporteur a récupéré votre colis à la mauvaise adresse. Il vous sera livré demain entre 9 h et 12 h." }
+      ],
+      "resolveNote": "Colis récupéré et relivré à la bonne adresse." },
+
+    { "client": "omar", "category": "F", "target": "CLOSED", "ai": "confirm", "agent": 1,
+      "title": "Frais de résiliation injustifiés",
+      "description": "J'ai résilié mon abonnement à la fin de ma période d'engagement de 12 mois, mais ma dernière facture comporte 200 DH de frais de résiliation anticipée. Merci de corriger cette facture.",
+      "comments": [
+        { "by": "agent", "internal": false, "text": "Vous avez raison : votre engagement était terminé. Les frais ont été annulés et un avoir de 200 DH figure sur votre compte." }
+      ],
+      "resolveNote": "Frais de résiliation annulés (avoir)." },
+
+    { "client": "leila", "category": "S", "target": "CLOSED", "ai": "confirm", "agent": 1, "complement": "Le problème survient aussi avec un ordinateur branché en câble Ethernet, pas seulement en Wi-Fi.",
+      "title": "Box internet qui redémarre toute seule",
+      "description": "Ma box internet redémarre plusieurs fois par jour, la connexion coupe pendant environ cinq minutes à chaque fois. Le voyant clignote en rouge avant chaque coupure.",
+      "comments": [
+        { "by": "agent", "internal": true, "text": "Diagnostic à distance : alimentation défaillante, échange standard de la box." },
+        { "by": "agent", "internal": false, "text": "Bonjour, le diagnostic montre un défaut matériel. Une nouvelle box vous a été envoyée, vous la recevrez sous 48 h." },
+        { "by": "client", "internal": false, "text": "Nouvelle box installée, plus aucune coupure depuis trois jours. Merci !" }
+      ],
+      "resolveNote": "Box remplacée (défaut d'alimentation)." },
+
+    { "client": "sara", "category": "L", "target": "CLOSED", "ai": "confirm", "agent": 1,
+      "title": "Retard de livraison de plus de deux semaines",
+      "description": "J'ai commandé un fauteuil le 2 du mois, la livraison était annoncée sous 5 jours. Deux semaines plus tard, le suivi n'a pas bougé depuis le dépôt du transporteur à Casablanca.",
+      "comments": [
+        { "by": "agent", "internal": false, "text": "Le colis était bloqué au dépôt suite à une erreur d'étiquetage. Il est reparti ce matin, livraison prévue jeudi." }
+      ],
+      "resolveNote": "Colis débloqué et livré." },
+
+    { "client": "youssef", "category": "F", "target": "CLOSED", "ai": "none", "agent": 0,
+      "title": "Remboursement d'un trop-perçu non reçu",
+      "description": "Suite à la régularisation de mon compte, on m'a annoncé un remboursement de 120 DH le mois dernier. Je n'ai toujours rien reçu sur mon compte bancaire.",
+      "comments": [
+        { "by": "agent", "internal": false, "text": "Le virement avait été rejeté à cause d'un RIB incomplet. Il a été renvoyé avec le bon RIB." }
+      ],
+      "resolveNote": "Virement renvoyé." },
+
+    { "client": "nadia", "category": "S", "target": "CLOSED", "ai": "confirm", "agent": 0,
+      "title": "Carte SIM non activée",
+      "description": "J'ai reçu ma nouvelle carte SIM il y a trois jours, mais mon téléphone affiche toujours « aucun service ». J'ai suivi la procédure d'activation indiquée dans le courrier.",
+      "comments": [
+        { "by": "agent", "internal": false, "text": "L'activation était bloquée de notre côté. Elle est faite : redémarrez votre téléphone." }
+      ],
+      "resolveNote": "Ligne activée." },
+
+    { "client": "omar", "category": "F", "target": "RESOLVED", "ai": "confirm", "agent": 0,
+      "title": "Remise promotionnelle non appliquée",
+      "description": "J'ai souscrit à l'offre avec 50 % de réduction les trois premiers mois, mais ma première facture est au plein tarif. Le code promotionnel figurait bien sur le bon de commande.",
+      "comments": [
+        { "by": "agent", "internal": false, "text": "La remise a été appliquée rétroactivement : la différence sera déduite de votre prochaine facture." }
+      ],
+      "resolveNote": "Remise appliquée, différence déduite de la prochaine facture." },
+
+    { "client": "leila", "category": "S", "target": "RESOLVED", "ai": "correct", "agent": 1,
+      "title": "Erreur technique au moment de payer en ligne",
+      "description": "Quand je valide le paiement de ma facture sur le site, la page affiche « erreur 500 » et rien ne se passe. J'ai essayé avec deux navigateurs et deux cartes différentes.",
+      "comments": [
+        { "by": "admin", "internal": true, "text": "Cause technique (page de paiement), pas un problème de facture : classement corrigé." },
+        { "by": "agent", "internal": false, "text": "Un incident sur la page de paiement a été corrigé ce matin. Vous pouvez de nouveau payer en ligne." }
+      ],
+      "resolveNote": "Incident de la page de paiement corrigé." },
+
+    { "client": "sara", "category": "S", "target": "RESOLVED", "ai": "confirm", "agent": 0,
+      "title": "E-mail de réinitialisation du mot de passe jamais reçu",
+      "description": "J'ai demandé trois fois la réinitialisation de mon mot de passe, mais je ne reçois aucun e-mail, ni dans la boîte de réception ni dans les spams.",
+      "comments": [
+        { "by": "agent", "internal": false, "text": "Votre adresse était bloquée par notre service d'envoi après un rebond. Elle est débloquée, vous pouvez refaire la demande." }
+      ],
+      "resolveNote": "Adresse e-mail débloquée." },
+
+    { "client": "youssef", "category": "L", "target": "RESOLVED", "ai": "confirm", "agent": 0, "attachment": "png",
+      "title": "Colis endommagé à la réception",
+      "description": "Le carton de ma commande est arrivé écrasé et l'écran à l'intérieur est fissuré. J'ai pris une photo devant le livreur, que je joins à ma réclamation.",
+      "comments": [
+        { "by": "agent", "internal": true, "text": "Photo reçue, dossier transporteur ouvert (réf. TR-55821)." },
+        { "by": "agent", "internal": false, "text": "Un produit de remplacement vous est expédié, sans frais. Le livreur reprendra l'article endommagé." }
+      ],
+      "resolveNote": "Remplacement expédié." },
+
+    { "client": "nadia", "category": "L", "target": "RESOLVED", "ai": "confirm", "agent": 1, "attachment": "png",
+      "title": "Article manquant dans le colis",
+      "description": "J'ai commandé trois articles, le colis n'en contenait que deux. Le bon de livraison mentionne pourtant les trois articles.",
+      "comments": [
+        { "by": "agent", "internal": false, "text": "L'article manquant vous a été envoyé dans un colis séparé." }
+      ],
+      "resolveNote": "Article manquant expédié." },
+
+    { "client": "omar", "category": "F", "target": "IN_PROGRESS", "ai": "confirm", "agent": 1, "reopen": true,
+      "title": "Facture mensuelle toujours erronée",
+      "description": "Ma facture de ce mois comporte une option « assistance premium » que je n'ai jamais demandée. Merci de la retirer et de me rembourser.",
+      "comments": [
+        { "by": "agent", "internal": false, "text": "L'option a été retirée et le montant correspondant vous sera remboursé." }
+      ],
+      "resolveNote": "Option retirée, remboursement prévu.",
+      "reopenComment": "L'option apparaît toujours sur la nouvelle facture que je viens de recevoir, le problème n'est pas réglé." },
+
+    { "client": "leila", "category": "S", "target": "IN_PROGRESS", "ai": "confirm", "agent": 0,
+      "title": "Débit internet très faible",
+      "description": "Le débit de ma connexion internet est très faible depuis une semaine, les pages mettent longtemps à charger et les vidéos coupent, même en câble.",
+      "comments": [
+        { "by": "agent", "internal": true, "text": "Mesures en ligne confirmées, intervention technicien à planifier." },
+        { "by": "agent", "internal": false, "text": "Nous avons constaté le problème. Un technicien vous contactera pour fixer un rendez-vous." }
+      ] },
+
+    { "client": "sara", "category": "L", "target": "IN_PROGRESS", "ai": "confirm", "agent": 0,
+      "title": "Point relais fermé, colis introuvable",
+      "description": "Mon colis devait être disponible au point relais du quartier Maarif, mais le commerce est fermé définitivement. Je ne sais pas où se trouve mon colis.",
+      "comments": [
+        { "by": "agent", "internal": false, "text": "Nous recherchons votre colis auprès du transporteur, nous revenons vers vous sous 48 h." }
+      ] },
+
+    { "client": "youssef", "category": "L", "target": "IN_PROGRESS", "ai": "correct", "agent": 1,
+      "title": "Commande facturée mais jamais expédiée",
+      "description": "J'ai reçu la facture de ma commande et le montant de 1 250 DH a été débité de mon compte il y a dix jours, mais la commande est toujours « en préparation ».",
+      "comments": [
+        { "by": "admin", "internal": true, "text": "Le paiement est correct ; le blocage est à l'entrepôt : classement corrigé vers Livraison." },
+        { "by": "agent", "internal": false, "text": "Votre commande était bloquée à l'entrepôt. Elle est en cours d'expédition." }
+      ] },
+
+    { "client": "nadia", "category": "S", "target": "IN_PROGRESS", "ai": "confirm", "agent": 1,
+      "title": "L'application plante à l'ouverture",
+      "description": "Depuis hier, l'application se ferme immédiatement après l'écran de démarrage sur mon iPhone. Je ne peux plus consulter mon compte.",
+      "comments": [
+        { "by": "client", "internal": false, "text": "J'ai aussi essayé de la réinstaller, sans succès." }
+      ] },
+
+    { "client": "omar", "category": "F", "target": "ASSIGNED", "ai": "none", "agent": 0,
+      "title": "Demande de duplicata de facture",
+      "description": "J'ai besoin d'un duplicata de mes factures de janvier à mars pour ma comptabilité, je ne les trouve pas dans mon espace client.",
+      "comments": [] },
+
+    { "client": "leila", "category": "S", "target": "ASSIGNED", "ai": "confirm", "agent": 0,
+      "title": "Messagerie inaccessible depuis ce matin",
+      "description": "Je n'arrive plus à accéder à ma messagerie : la page de connexion tourne dans le vide puis affiche « délai dépassé ».",
+      "comments": [] },
+
+    { "client": "sara", "category": "L", "target": "ASSIGNED", "ai": "none", "agent": 1,
+      "title": "Livreur absent au créneau réservé",
+      "description": "J'avais réservé un créneau de livraison entre 14 h et 16 h et je suis restée chez moi, mais personne n'est venu. Le suivi indique « destinataire absent ».",
+      "comments": [] },
+
+    { "client": "youssef", "category": "F", "target": "ASSIGNED", "ai": "none", "agent": 1,
+      "title": "Prélèvement après la résiliation du contrat",
+      "description": "Mon contrat est résilié depuis le mois dernier, mais un nouveau prélèvement de 299 DH a été effectué sur mon compte ce mois-ci.",
+      "comments": [
+        { "by": "admin", "internal": true, "text": "Vérifier la date de prise en compte de la résiliation." }
+      ] },
+
+    { "client": "nadia", "category": "F", "target": "CLASSIFIED", "ai": "none",
+      "title": "Montant de TVA incorrect sur ma facture",
+      "description": "Le taux de TVA appliqué sur ma dernière facture semble être de 20 % sur une ligne qui devrait en être exonérée. Pouvez-vous vérifier le calcul ?",
+      "comments": [] },
+
+    { "client": "omar", "category": "S", "target": "CLASSIFIED", "ai": "none",
+      "title": "Décodeur TV bloqué sur l'écran de démarrage",
+      "description": "Mon décodeur TV reste bloqué sur le logo au démarrage depuis la coupure de courant d'hier soir. Je l'ai débranché plusieurs fois.",
+      "comments": [] },
+
+    { "client": "leila", "category": "L", "target": "CLASSIFIED", "ai": "confirm",
+      "title": "Suivi de colis bloqué depuis cinq jours",
+      "description": "Le suivi de mon colis indique « en transit » depuis cinq jours, sans aucune mise à jour. La livraison était prévue avant-hier.",
+      "comments": [] },
+
+    { "client": "sara", "category": "L", "target": "CLASSIFIED", "ai": "manual",
+      "title": "Problème avec ma commande",
+      "description": "Rien ne va avec ma dernière commande, je suis très mécontente et j'attends une solution rapide.",
+      "comments": [
+        { "by": "admin", "internal": true, "text": "Classée à la main après échange téléphonique : souci de livraison." }
+      ] },
+
+    { "client": "youssef", "category": null, "target": "NEW", "ai": "manual",
+      "title": "Question sur mon compte",
+      "description": "Bonjour, j'aimerais avoir des informations sur mon compte, merci de me rappeler.",
+      "comments": [] },
+
+    { "client": "nadia", "category": null, "target": "NEW", "ai": "manual",
+      "title": "Suite à mon appel de ce matin",
+      "description": "Comme convenu avec votre conseiller au téléphone ce matin, je dépose ma réclamation ici. Merci de faire le nécessaire.",
+      "comments": [] },
+
+    { "client": "omar", "category": null, "target": "NEW", "ai": "manual",
+      "title": "Mécontentement général",
+      "description": "Je ne suis pas satisfait du tout de vos services ces derniers temps et je souhaite qu'on me recontacte.",
+      "comments": [] },
+
+    { "client": "leila", "category": null, "target": "REJECTED", "ai": "manual",
+      "title": "Message envoyé par erreur",
+      "description": "Bonjour, ce message a été envoyé par erreur, vous pouvez l'ignorer.",
+      "rejectNote": "Sans objet : message envoyé par erreur par le client.",
+      "comments": [] }
+  ]
+}

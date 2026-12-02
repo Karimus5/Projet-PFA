@@ -544,6 +544,47 @@ Communication : REST synchrone (OpenFeign, URL fixe, pas d'Eureka) claim-service
 - Audit Lighthouse (mobile, build, API simulée hors dépôt) : accessibilité 100, bonnes pratiques
   100, SEO 100, performance 98-100, clair et sombre (avant : accessibilité 90 sur le détail, SEO 91).
 
+## Démonstration et tests globaux (étape 10)
+- Scripts (PowerShell 5.1, UTF-8 **avec BOM**, fonctions communes dans `scripts/lib/Common.ps1` :
+  `Read-DotEnv`, `Invoke-Api` / `Invoke-ApiUpload` (HttpClient, `[byte[]]`), `Invoke-Psql` et
+  `Invoke-ContainerShell` (SQL / sh par l'ENTRÉE STANDARD, sans BOM), `Assert-DemoMode`,
+  `Assert-DemoDatabase`, `Get-PortOwner`). Piège vérifié : .NET Framework écrit un BOM au début de
+  l'entrée standard d'un processus si `Console.InputEncoding` est UTF-8 (« ﻿rabbitmqctl: not
+  found ») → `Invoke-DockerWithInput` remplace l'encodage le temps de `Process.Start`. Scripts :
+  - `start-all.ps1 [-Demo] [-NoAi] [-NoFrontend]` : vérifications (Docker, .env, JAVA_HOME défaut
+    `~/.jdks/openjdk-25`, venv, node_modules, ports LISTÉS sans rien tuer), compose, bases créées si
+    absentes, une fenêtre par service (`-EncodedCommand` : Start-Process 5.1 ne protège pas les
+    espaces), attente de santé, sortie copiée dans `.run/logs/`, état (mode, PID, date de
+    démarrage) dans `.run/platform.json` ; vérifie le routage gateway (503 tant qu'Eureka n'a pas
+    propagé).
+  - `stop-all.ps1 [-Infra]` : SEULEMENT les PID enregistrés ET de même date de démarrage
+    (taskkill /T, puis /F après 20 s) ; processus restant sur un port arrêté seulement si sa ligne
+    de commande contient le chemin du dépôt.
+  - `reset-demo.ps1` (confirmation `DEMO`), `seed-demo.ps1`, `shift-demo-dates.ps1` (confirmation
+    `OUI`), `run-all-tests.ps1 [-Yes] [-Skip…] [-StopAfter]`.
+- **Profil `demo` (décision utilisateur)** : `config-repo/application-demo.yml` (vhost RabbitMQ
+  `demo`) + `<auth|claim|notification|stats>-service-demo.yml` (bases `*_db_demo`, pièces jointes
+  `attachments-demo`). `SPRING_PROFILES_ACTIVE=demo` posé UNIQUEMENT pour ces 4 services : il
+  remplacerait le profil `native` de config-server (« You need to configure a uri for the git
+  repository »). Opérations destructrices limitées aux 4 bases `_demo` (liste fixe + suffixe).
+- **Garde-fou (décision utilisateur)** : seed et Playwright REFUSENT si `.run/platform.json`
+  n'indique pas `mode: demo` (`-AllowWorkDb` / `E2E_ALLOW_WORK_DB=1` pour passer outre).
+- Seed : `scripts/demo/demo-data.json` (30 réclamations, 6 agents, 5 clients fictifs, domaine
+  `demo-reclamations.ma`) ; textes VÉRIFIÉS avec le modèle v1.0.0 (ai = confirm / correct / none :
+  confiance ≥ seuil ; manual : < 0,57) — revérifier si le modèle change. Mots de passe générés dans
+  `demo-accounts.local.json` (ignoré, jamais affiché, jamais écrasé). Idempotent par (client, titre).
+- Décalage des dates (décision utilisateur : script séparé) : claim_db_demo (claims, historique,
+  commentaires, pièces jointes, prédictions) + notification_db_demo, puis `DELETE claim_stats` de
+  ces réclamations + resync (resolved/closed = MAX : la resync seule garderait les dates récentes).
+  Table témoin `demo_date_shift` dans claim_db_demo (ignorée par Flyway / Hibernate validate).
+- Playwright 1.65.2 (`frontend/e2e/`, `playwright.config.js`, Chromium seul, `npm run test:e2e`) :
+  7 fichiers, comptes créés par exécution (`@e2e-reclamations.ma`), contre la plateforme démo
+  lancée (aucun webServer). `vite.config.js` : `test.include` limité à `src/` (sinon Vitest lirait
+  `e2e/*.spec.js`).
+- `run-all-tests.ps1` → `reports/tests-summary.md` (versionné) ; journaux `reports/logs/` (ignoré).
+  `test-claim-service.ps1` exclu (pas de verdict automatique). Intégration et e2e en mode démo.
+- `docs/architecture.md` : schémas Mermaid (services/ports, RabbitMQ, SSE, bases, parcours).
+
 ## JWT (contrat partagé entre auth-service et la gateway)
 - HS256 ; clé = octets UTF-8 de `JWT_SECRET` (≥ 32 caractères, aucune valeur par défaut).
 - `security.jwt.secret` et `security.jwt.issuer` sont dans `config-repo/application.yml` (PARTAGÉ) ;
@@ -630,7 +671,8 @@ stats-service/       statistiques (consomme RabbitMQ, modèle de lecture claim_s
 frontend/            React (Vite, Tailwind) — npm, hors Maven
 ai-classifier-service/ Python (venv) : data/, classifier/, model/, reports/, predict.py, tests/
 docs/                cahier des charges et conception
-scripts/             scripts de test manuels (test-claim-service.ps1, test-notifications.ps1, test-live-updates.ps1, test-stats.ps1 ; PowerShell 5.1, via la gateway)
+scripts/             start-all / stop-all, reset-demo / seed-demo / shift-demo-dates, run-all-tests, lib/Common.ps1, demo/demo-data.json, scripts de test (test-*.ps1) ; PowerShell 5.1, via la gateway
+reports/             tests-summary.md (preuve, versionné) ; logs/ ignoré
 docker/postgres/init scripts SQL de création des bases (une par service)
 docker-compose.yml   PostgreSQL et RabbitMQ uniquement
 .env.example         modèle des variables Docker Compose
@@ -650,7 +692,8 @@ docker-compose.yml   PostgreSQL et RabbitMQ uniquement
    réclamations client/agent/admin, référentiels) ; ✅ F (refonte visuelle, tableaux de bord par
    rôle, cycle de vie, toasts, modales) ; ✅ 8b notifications (cloche, panneau, page) ; ✅ 9b page
    Statistiques.
-6. Tests d'intégration, charge, évaluation du modèle.
+6. ✅ 10 : scripts de démarrage / arrêt, base de démonstration (profil `demo`), seed, décalage des
+   dates, Playwright, `run-all-tests.ps1`, `docs/architecture.md` ; à venir : tests de charge, notebook.
 7. Documentation (OpenAPI/Swagger), rapport, soutenance.
 
 ## Environnement de la machine (Windows)

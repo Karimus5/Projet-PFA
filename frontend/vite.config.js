@@ -18,5 +18,7 @@ export default defineConfig({
     globals: true,
     setupFiles: ['./src/test/setup.js'],
     css: false,
+    // Tests unitaires seulement dans src/ : e2e/ = Playwright (npm run test:e2e), hors Vitest.
+    include: ['src/**/*.{test,spec}.{js,jsx}'],
   },
 });
