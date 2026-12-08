@@ -39,7 +39,7 @@ $notes = @()
 $javaHome = if ($env:JAVA_HOME -and (Test-Path (Join-Path $env:JAVA_HOME 'bin\java.exe'))) { $env:JAVA_HOME } else { $script:DefaultJavaHome }
 $env:JAVA_HOME = $javaHome
 $env:Path = "$javaHome\bin;$env:Path"
-$python = Join-Path $root 'ai-classifier-service\venv\Scripts\python.exe'
+$python = Join-Path $root 'services\ai-classifier-service\venv\Scripts\python.exe'
 
 function Add-Result([string]$Suite, [int]$Total, [int]$Passed, [int]$Failed, [int]$Skipped, [double]$Seconds, [string]$Detail = '') {
   $ok = ($Failed -eq 0 -and $Total -gt 0)
@@ -128,7 +128,7 @@ if (-not $SkipPython) {
   Write-Step '2. pytest (ai-classifier-service)'
   $xml = Join-Path $logs 'pytest.xml'
   Remove-Item $xml -ErrorAction SilentlyContinue
-  $r = Invoke-Logged 'pytest' (Join-Path $root 'ai-classifier-service') ".\venv\Scripts\python.exe -m pytest -q -p no:cacheprovider --junitxml=`"$xml`""
+  $r = Invoke-Logged 'pytest' (Join-Path $root 'services\ai-classifier-service') ".\venv\Scripts\python.exe -m pytest -q -p no:cacheprovider --junitxml=`"$xml`""
   $j = Read-JUnit @($xml)
   if ($r.ExitCode -ne 0 -and $j.Failed -eq 0) { $j.Failed = 1 }
   Add-Result 'pytest (service IA)' $j.Total ($j.Total - $j.Failed - $j.Skipped) $j.Failed $j.Skipped $r.Seconds

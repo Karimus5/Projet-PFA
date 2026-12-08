@@ -19,13 +19,13 @@
     <description>POM parent du monorepo (microservices Spring Boot / Spring Cloud)</description>
 
     <modules>
-        <module>config-server</module>
-        <module>discovery-service</module>
-        <module>api-gateway</module>
-        <module>auth-service</module>
-        <module>claim-service</module>
-        <module>notification-service</module>
-        <module>stats-service</module>
+        <module>services/config-server</module>
+        <module>services/discovery-service</module>
+        <module>services/api-gateway</module>
+        <module>services/auth-service</module>
+        <module>services/claim-service</module>
+        <module>services/notification-service</module>
+        <module>services/stats-service</module>
     </modules>
 
     <properties>

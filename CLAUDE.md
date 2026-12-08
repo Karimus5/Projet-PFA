@@ -50,7 +50,7 @@ Communication : REST synchrone (OpenFeign, URL fixe, pas d'Eureka) claim-service
 - Import Config Server **non optionnel** (sans config, pas de routes) → lancer config-server avant ;
   `.env` importé comme dans auth-service (pour `JWT_SECRET`).
 - Tests : `src/test/resources/application.yml` remplace la config principale (pas de Config Server,
-  d'Eureka ni de .env ; secret JWT de test), charge `../config-repo/api-gateway.yml`, simule les
+  d'Eureka ni de .env ; secret JWT de test), charge `../../config-repo/api-gateway.yml`, simule les
   instances avec `spring.cloud.discovery.client.simple.instances.*` + WireMock ; jetons de test
   fabriqués par `TestTokens` (valide, expiré, falsifié, mauvais émetteur).
 
@@ -318,7 +318,7 @@ Communication : REST synchrone (OpenFeign, URL fixe, pas d'Eureka) claim-service
 - Script : `scripts/test-stats.ps1`.
 
 ## ai-classifier-service (étape 6 : données + modèle ; étape 7a : API)
-- Python **3.12** (seul installé : 3.12.10, lanceur `py -3.12`), venv `ai-classifier-service/venv`
+- Python **3.12** (seul installé : 3.12.10, lanceur `py -3.12`), venv `services/ai-classifier-service/venv`
   (ignoré par git ; attention, dans OneDrive il est synchronisé). `requirements.txt` = versions
   exactes (scikit-learn 1.9.1, numpy 2.5.5, pandas 3.1.1, joblib 1.6.0, matplotlib 3.11.2, pytest 9.2.0).
   Appeler `.\venv\Scripts\python.exe` directement (pas d'Activate.ps1 sous PowerShell 5.1).
@@ -350,7 +350,7 @@ Communication : REST synchrone (OpenFeign, URL fixe, pas d'Eureka) claim-service
 ### API du service IA (étape 7a) — package `api/`
 - `python -m api` (depuis le dossier, venv) : uvicorn, `AI_SERVICE_HOST` (défaut **127.0.0.1**),
   `AI_SERVICE_PORT` (défaut **8000** ; 8083 reste réservé à notification-service, décision utilisateur).
-- `api/settings.py` : lit l'environnement puis `../.env` et `./.env` (python-dotenv, sans écraser) ;
+- `api/settings.py` : lit l'environnement puis `../../.env` (racine) et `./.env` (python-dotenv, sans écraser) ;
   **refuse de démarrer** si `AI_SERVICE_API_KEY` < 16 caractères.
 - `api/main.py` : `create_app(settings, classifier)` (fabrique, injectable en test) ; modèle chargé
   UNE fois (lifespan) via `ClaimClassifier` (pas de duplication). `POST /classify`
@@ -599,7 +599,7 @@ Communication : REST synchrone (OpenFeign, URL fixe, pas d'Eureka) claim-service
 
 ## Variables d'environnement (.env à la racine, modèle .env.example)
 - Lecture : Docker Compose lit `.env` ; les services Spring l'importent avec
-  `spring.config.import: optional:file:../.env[.properties]` (et `./.env` depuis l'IDE).
+  `spring.config.import: optional:file:../../.env[.properties]` (et `./.env` depuis l'IDE).
   Les variables d'environnement du système restent prioritaires.
 - `POSTGRES_USER`, `POSTGRES_PASSWORD`, `POSTGRES_DB` (base par défaut de l'image), `POSTGRES_PORT`,
   `POSTGRES_HOST` (facultatif, défaut localhost), `JWT_SECRET`, `JWT_EXPIRATION`, `ADMIN_EMAIL`,
@@ -625,7 +625,7 @@ Communication : REST synchrone (OpenFeign, URL fixe, pas d'Eureka) claim-service
   `README.md` à jour à chaque nouveau service (commande de lancement, port, URL de vérification).
 - Ordre de démarrage : `docker compose up -d postgres rabbitmq` → config-server → discovery-service →
   api-gateway → auth-service → claim-service → notification-service → stats-service (1re fois :
-  `POST /api/stats/admin/resync`) → service IA (`cd ai-classifier-service;
+  `POST /api/stats/admin/resync`) → service IA (`cd services\ai-classifier-service;
   .\venv\Scripts\python.exe -m api`, ordre indifférent : absent = classement manuel) → autres
   services → frontend (`npm run dev`).
 - Une base PostgreSQL par service, créée par `docker/postgres/init/01-create-databases.sql` (une
@@ -639,7 +639,10 @@ Communication : REST synchrone (OpenFeign, URL fixe, pas d'Eureka) claim-service
   Un seul utilisateur PostgreSQL (`POSTGRES_USER`) pour toutes les bases en développement.
 
 ## Conventions
-- Monorepo : un dossier par service à la racine, modules Maven déclarés dans le `pom.xml` parent.
+- Monorepo : un dossier par service backend sous `services/` (Spring + IA ; `frontend/` reste à la racine),
+  modules Maven `services/<nom>` déclarés dans le `pom.xml` parent ; chaque pom enfant a
+  `<relativePath>../../pom.xml</relativePath>`. Lancer un module : `mvnw -pl services/<nom> spring-boot:run`.
+  Chemins relatifs depuis un module (répertoire de travail Maven) : `../../.env`, `../../config-repo/`.
 - groupId `ma.emsi.reclamations` ; package racine `ma.emsi.reclamations.<service>` (sans tiret,
   ex. `configserver`, `discovery`, `auth`, `claim`, `notification`, `stats`, `gateway`).
 - Artefact = nom du dossier (`<finalName>` = artifactId).
@@ -661,15 +664,16 @@ Communication : REST synchrone (OpenFeign, URL fixe, pas d'Eureka) claim-service
 pom.xml              POM parent (Spring Boot parent + BOM Spring Cloud, liste des modules)
 mvnw, mvnw.cmd, .mvn Maven Wrapper
 config-repo/         configurations centralisées servies par config-server
-config-server/       Spring Cloud Config Server (profil native)
-discovery-service/   serveur Eureka
-api-gateway/         Spring Cloud Gateway (réactif) — routes, CORS, journalisation
-auth-service/        comptes, login JWT, rôles, administration des utilisateurs
-claim-service/       réclamations, statuts, commentaires, affectations, pièces jointes
-notification-service/ notifications dans l'application (consomme RabbitMQ), API /api/notifications
-stats-service/       statistiques (consomme RabbitMQ, modèle de lecture claim_stats), API /api/stats (ADMIN)
+services/            services backend (dossier introduit le 2026-12-08)
+  config-server/       Spring Cloud Config Server (profil native)
+  discovery-service/   serveur Eureka
+  api-gateway/         Spring Cloud Gateway (réactif) — routes, CORS, journalisation
+  auth-service/        comptes, login JWT, rôles, administration des utilisateurs
+  claim-service/       réclamations, statuts, commentaires, affectations, pièces jointes
+  notification-service/ notifications dans l'application (consomme RabbitMQ), API /api/notifications
+  stats-service/       statistiques (consomme RabbitMQ, modèle de lecture claim_stats), API /api/stats (ADMIN)
+  ai-classifier-service/ Python (venv) : data/, classifier/, model/, reports/, predict.py, tests/
 frontend/            React (Vite, Tailwind) — npm, hors Maven
-ai-classifier-service/ Python (venv) : data/, classifier/, model/, reports/, predict.py, tests/
 docs/                cahier des charges et conception
 scripts/             start-all / stop-all, reset-demo / seed-demo / shift-demo-dates, run-all-tests, lib/Common.ps1, demo/demo-data.json, scripts de test (test-*.ps1) ; PowerShell 5.1, via la gateway
 reports/             tests-summary.md (preuve, versionné) ; logs/ ignoré

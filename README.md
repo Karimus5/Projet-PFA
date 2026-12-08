@@ -8,7 +8,7 @@ Cahier des charges : [`docs/cahier-des-charges.pdf`](docs/cahier-des-charges.pdf
 réclamations, statuts, commentaires, affectations, pièces jointes, classement IA avec repli manuel,
 mises à jour en direct) et le **frontend React** (5173 : tableaux de bord par rôle, réclamations,
 notifications, statistiques, administration).
-Module IA (`ai-classifier-service/`, FastAPI, port 8000, localhost uniquement) : classement
+Module IA (`services/ai-classifier-service/`, FastAPI, port 8000, localhost uniquement) : classement
 automatique des nouvelles réclamations par claim-service, avec repli vers le classement manuel.
 `notification-service` (8083, PostgreSQL `notification_db`) : notifications dans l'application
 (BF10), alimentées par les événements que claim-service publie dans **RabbitMQ**.
@@ -44,7 +44,7 @@ powershell -ExecutionPolicy Bypass -File scripts\run-all-tests.ps1      # tous l
    (les valeurs ne sont jamais affichées ni versionnées).
 3. **Module IA** (environnement virtuel, une fois) :
    ```powershell
-   cd ai-classifier-service
+   cd services\ai-classifier-service
    py -3.12 -m venv venv
    .\venv\Scripts\python.exe -m pip install -r requirements.txt
    cd ..
@@ -123,7 +123,7 @@ claim-service et notification-service ; les en-têtes de la gateway sont simulé
 contacte RabbitMQ : la publication est désactivée ou dirigée vers un port fermé, et l'écoute de
 notification-service ne démarre pas (sauf dans le test « broker arrêté », vers un port fermé).
 Frontend : `cd frontend; npm test; npm run build`.
-Module IA : `cd ai-classifier-service; .\venv\Scripts\python.exe -m pytest` (voir plus bas).
+Module IA : `cd services\ai-classifier-service; .\venv\Scripts\python.exe -m pytest` (voir plus bas).
 Tout d'un coup, avec résumé : voir [Tous les tests](#tous-les-tests-run-all-testsps1).
 
 ## Démarrer et arrêter avec les scripts (étape 10)
@@ -272,25 +272,25 @@ Interface de gestion RabbitMQ : http://localhost:15672 (identifiants du `.env`).
 
 **Terminal 1 — Config Server**
 ```powershell
-.\mvnw.cmd -pl config-server spring-boot:run
+.\mvnw.cmd -pl services/config-server spring-boot:run
 ```
 Vérifier : http://localhost:8888/sample-service/default
 
 **Terminal 2 — Eureka**
 ```powershell
-.\mvnw.cmd -pl discovery-service spring-boot:run
+.\mvnw.cmd -pl services/discovery-service spring-boot:run
 ```
 Tableau de bord : http://localhost:8761
 
 **Terminal 3 — API Gateway** (le Config Server fournit les routes ; `JWT_SECRET` requis dans `.env`)
 ```powershell
-.\mvnw.cmd -pl api-gateway spring-boot:run
+.\mvnw.cmd -pl services/api-gateway spring-boot:run
 ```
 Vérifier : http://localhost:8080/actuator/health → `{"status":"UP"}`
 
 **Terminal 4 — auth-service** (PostgreSQL et `.env` requis)
 ```powershell
-.\mvnw.cmd -pl auth-service spring-boot:run
+.\mvnw.cmd -pl services/auth-service spring-boot:run
 ```
 Au premier démarrage, Flyway crée la table `users` et le compte ADMIN initial est créé
 (log `Compte ADMIN initial créé`). `AUTH-SERVICE` apparaît dans Eureka en ~30 s.
@@ -298,7 +298,7 @@ Au premier démarrage, Flyway crée la table `users` et le compte ADMIN initial 
 **Terminal 5 — claim-service** (PostgreSQL avec la base `claim_db`, voir
 [PostgreSQL](#postgresql-docker-compose) si votre volume existait avant cette étape)
 ```powershell
-.\mvnw.cmd -pl claim-service spring-boot:run
+.\mvnw.cmd -pl services/claim-service spring-boot:run
 ```
 Vérifier : http://localhost:8082/actuator/health → `{"status":"UP"}` (vérification locale
 uniquement : en dehors de ce test, on passe toujours par la gateway). Flyway crée le schéma et les
@@ -307,7 +307,7 @@ catégories / services d'exemple ; `CLAIM-SERVICE` apparaît dans Eureka en ~30 
 **Terminal 6 — notification-service** (PostgreSQL avec la base `notification_db` : voir
 [PostgreSQL](#postgresql-docker-compose) si votre volume existait avant cette étape ; RabbitMQ)
 ```powershell
-.\mvnw.cmd -pl notification-service spring-boot:run
+.\mvnw.cmd -pl services/notification-service spring-boot:run
 ```
 Vérifier : http://localhost:8083/actuator/health → `{"status":"UP"}` (vérification locale
 uniquement ; `DOWN` tant que RabbitMQ est arrêté). Au démarrage, le service déclare dans RabbitMQ
@@ -318,7 +318,7 @@ il retente la connexion toutes les 5 s.
 **Terminal 6 bis — stats-service** (PostgreSQL avec la base `stats_db` : voir
 [PostgreSQL](#postgresql-docker-compose) si votre volume existait avant cette étape ; RabbitMQ)
 ```powershell
-.\mvnw.cmd -pl stats-service spring-boot:run
+.\mvnw.cmd -pl services/stats-service spring-boot:run
 ```
 Vérifier : http://localhost:8084/actuator/health → `{"status":"UP"}` (vérification locale
 uniquement ; `DOWN` tant que RabbitMQ est arrêté). Il déclare sa file `stats-service.claim-events`
@@ -330,7 +330,7 @@ les réclamations existantes.
 versionné). Peut être lancé avant ou après claim-service : s'il est absent, les réclamations restent
 simplement en `NEW` (classement manuel).
 ```powershell
-cd ai-classifier-service
+cd services\ai-classifier-service
 .\venv\Scripts\python.exe -m api      # installation du venv : voir « Module IA » plus bas
 ```
 Vérifier : http://127.0.0.1:8000/health → `{"status":"UP","modelVersion":"1.0.0",...}` ;
@@ -845,7 +845,7 @@ guillemets, une ligne par confirmation / correction :
 Ni e-mail ni identifiant de client ou d'agent. Un texte commençant par `= + - @` est préfixé d'une
 apostrophe (protection contre l'injection de formules dans un tableur). Pour réentraîner :
 `title`, `description` et `final_category` correspondent aux colonnes `title`, `description`,
-`category` de `ai-classifier-service/data/claims.csv`.
+`category` de `services/ai-classifier-service/data/claims.csv`.
 
 **Chiffres** (`GET /api/claims/admin/ai-stats`) : `predictions`, `autoClassified`, `confirmed`,
 `corrected`, `awaitingReview`, `sentToManual` (= `lowConfidence` + `unknownCategory` +
@@ -1230,7 +1230,7 @@ powershell -ExecutionPolicy Bypass -File scripts\test-stats.ps1
 - Comme les autres services, stats-service fait confiance aux en-têtes de la gateway : le port
   **8084 ne doit jamais être exposé**.
 
-## Module IA de classification (`ai-classifier-service/`)
+## Module IA de classification (`services/ai-classifier-service/`)
 Classe une réclamation (titre + description, en français) dans une catégorie (Facturation, Support
 technique, Livraison) ; le service se déduit de la catégorie (BF16, BF17). Fournit un score de
 confiance et un seuil en dessous duquel la réclamation part en classement manuel (BF18, BF19).
@@ -1239,18 +1239,18 @@ API FastAPI (étape 7a) : `POST /classify` (en-tête `X-API-Key`) et `GET /healt
 automatique » plus haut). Lancement : `.\venv\Scripts\python.exe -m api`.
 
 Résultats (jeu de test, utilisé une seule fois) et analyse détaillée :
-[`ai-classifier-service/reports/evaluation.md`](ai-classifier-service/reports/evaluation.md).
+[`services/ai-classifier-service/reports/evaluation.md`](services/ai-classifier-service/reports/evaluation.md).
 
 ### Installation (une fois)
 ```powershell
-cd ai-classifier-service
+cd services\ai-classifier-service
 py -3.12 -m venv venv
 .\venv\Scripts\python.exe -m pip install -r requirements.txt
 ```
 Les commandes ci-dessous appellent directement `.\venv\Scripts\python.exe`, ce qui évite d'activer le
 venv (sous PowerShell 5.1, `Activate.ps1` peut être bloqué par la stratégie d'exécution).
 
-### Commandes (depuis `ai-classifier-service/`)
+### Commandes (depuis `services/ai-classifier-service/`)
 ```powershell
 .\venv\Scripts\python.exe -m classifier.dataset    # data/raw/*.csv -> data/claims.csv + data/splits/ (dédoublonnage, 70/15/15)
 .\venv\Scripts\python.exe -m classifier.train      # réglage (CV sur l'entraînement), comparaison (validation), seuil -> model/
@@ -1348,15 +1348,16 @@ docker start reclamations-rabbitmq   # relancer
 ## Structure
 ```
 config-repo/          configurations centralisées (servies par config-server)
-config-server/        Spring Cloud Config Server — port 8888
-discovery-service/    Eureka Server — port 8761
-api-gateway/          Spring Cloud Gateway — port 8080
-auth-service/         comptes, JWT, rôles — port 8081 (base auth_db)
-claim-service/        réclamations, statuts, commentaires, affectations, pièces jointes — port 8082 (base claim_db)
-notification-service/ notifications dans l'application (RabbitMQ) — port 8083 (base notification_db)
-stats-service/        statistiques (RabbitMQ, modèle de lecture) — port 8084 (base stats_db)
+services/             tous les services backend (un sous-dossier chacun)
+  config-server/        Spring Cloud Config Server — port 8888
+  discovery-service/    Eureka Server — port 8761
+  api-gateway/          Spring Cloud Gateway — port 8080
+  auth-service/         comptes, JWT, rôles — port 8081 (base auth_db)
+  claim-service/        réclamations, statuts, commentaires, affectations, pièces jointes — port 8082 (base claim_db)
+  notification-service/ notifications dans l'application (RabbitMQ) — port 8083 (base notification_db)
+  stats-service/        statistiques (RabbitMQ, modèle de lecture) — port 8084 (base stats_db)
+  ai-classifier-service/ module IA (Python) : jeu de données, modèle, évaluation, API FastAPI — port 8000
 frontend/             React + Vite + Tailwind — port 5173
-ai-classifier-service/ module IA (Python) : jeu de données, modèle, évaluation, API FastAPI — port 8000
 docker/postgres/init/ création des bases PostgreSQL (une par service)
 docs/                 cahier des charges
 scripts/              scripts de test PowerShell (test-claim-service.ps1, test-notifications.ps1)

@@ -67,7 +67,7 @@ else {
   else { Write-Check "JAVA_HOME = $javaHome ($verLine)" $true }
 }
 
-$venvPython = Join-Path $root 'ai-classifier-service\venv\Scripts\python.exe'
+$venvPython = Join-Path $root 'services\ai-classifier-service\venv\Scripts\python.exe'
 if (-not $NoAi) {
   if (-not (Test-Path $venvPython)) { $problems += "venv du service IA absent : voir README « Module IA », Installation (ou -NoAi)." }
   else { Write-Check "venv du service IA présent" $true }
@@ -150,8 +150,8 @@ foreach ($s in $services) {
   # Sortie affichée dans la fenêtre ET copiée dans .run\logs\<service>.log (diagnostic).
   $log = Join-Path $logDir "$($s.Name).log"
   switch ($s.Kind) {
-    'maven'  { $run = "Set-Location '$root'; cmd /c '.\mvnw.cmd -B -pl $($s.Name) spring-boot:run 2>&1' | Tee-Object -FilePath '$log'" }
-    'python' { $run = "Set-Location '$root\ai-classifier-service'; cmd /c '.\venv\Scripts\python.exe -m api 2>&1' | Tee-Object -FilePath '$log'" }
+    'maven'  { $run = "Set-Location '$root'; cmd /c '.\mvnw.cmd -B -pl services/$($s.Name) spring-boot:run 2>&1' | Tee-Object -FilePath '$log'" }
+    'python' { $run = "Set-Location '$root\services\ai-classifier-service'; cmd /c '.\venv\Scripts\python.exe -m api 2>&1' | Tee-Object -FilePath '$log'" }
     'node'   { $run = "Set-Location '$root\frontend'; cmd /c 'npm.cmd run dev -- --port 5173 --strictPort 2>&1' | Tee-Object -FilePath '$log'" }
   }
   $cmd = "`$Host.UI.RawUI.WindowTitle = '$title'; `$env:JAVA_HOME = '$javaHome'; `$env:Path = '$javaHome\bin;' + `$env:Path; $profileLine; $run"
