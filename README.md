@@ -1,5 +1,7 @@
 # Plateforme intelligente de gestion des réclamations clients
 
+[![CI/CD](https://github.com/Karimus5/Projet-PFA/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/Karimus5/Projet-PFA/actions/workflows/ci.yml)
+
 PFA 2026-2027 — architecture microservices (Spring Boot / Spring Cloud) et classification par IA.
 Cahier des charges : [`docs/cahier-des-charges.pdf`](docs/cahier-des-charges.pdf).
 
@@ -18,7 +20,14 @@ Schémas d'architecture (services, événements, SSE, bases, parcours) : [`docs/
 
 **Mode d'exécution :** l'application s'exécute en local. Docker Compose ne lance que les bases de
 données et le broker de messages ; les services tournent directement avec Maven, Python et Node,
-sans conteneur.
+sans conteneur. C'est le mode de **référence**.
+
+**Mode Docker (supplémentaire, volet DevOps) :** toute la plateforme en conteneurs avec
+`docker compose up --build` (frontend sur http://localhost:5173). Voir la section
+[Mode Docker](#mode-docker-supplémentaire) et [`docs/DOCKER.md`](docs/DOCKER.md).
+
+**CI/CD :** GitHub Actions teste le projet, construit les images Docker et les publie sur GHCR depuis
+`main` (sans déploiement automatique). Voir [`docs/CICD.md`](docs/CICD.md).
 
 **En bref (machine déjà installée) :**
 ```powershell
@@ -258,6 +267,26 @@ ses résultats pour une lecture humaine, sans verdict OK/ECHEC.
 | Heures des journaux Maven / Spring décalées d'une heure par rapport à l'horloge du PC | Windows calcule « Morocco Standard Time » en UTC+00:00, Java (base IANA Africa/Casablanca) en UTC+01:00. `reports/tests-summary.md` donne l'heure du PC avec son fuseau et l'heure UTC, et signale l'écart. Rien à corriger dans le projet (réglage du système). |
 | Délais moyens à 0,0 h en démonstration | Normal juste après le seed : `shift-demo-dates.ps1`. |
 | Playwright : « Plateforme non lancée en mode démonstration » | Lancer `start-all.ps1 -Demo` (garde-fou volontaire). |
+
+## Mode Docker (supplémentaire)
+Le lancement local ci-dessus reste la référence. Le mode Docker conteneurise **toute** la
+plateforme (7 services Spring, service IA, frontend nginx) avec le même `docker-compose.yml`, les
+mêmes conteneurs PostgreSQL / RabbitMQ et les **mêmes bases de travail**. Guide complet :
+[`docs/DOCKER.md`](docs/DOCKER.md).
+
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts\stop-all.ps1   # les deux modes partagent le port 8080
+docker compose up --build -d --wait                              # construit et démarre (≈ 75 s une fois construit)
+docker compose ps                                                # tous les services « healthy »
+docker compose down                                              # arrêt (données conservées)
+```
+
+> ⚠️ Ne jamais lancer `docker compose down -v` : `-v` supprime le volume `postgres-data`, donc les
+> bases de travail.
+
+Ports publiés : 5173 (frontend nginx, qui relaie `/api` vers la gateway), 8080 (gateway), 5432,
+5672 et 15672 comme avant. Les autres ports restent internes, et le service IA n'est ni publié
+ni enregistré dans Eureka.
 
 ## Lancer la plateforme à la main (dans cet ordre)
 Attendre que chaque service affiche `Started ...Application` avant de lancer le suivant.

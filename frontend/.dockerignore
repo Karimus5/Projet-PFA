@@ -1,0 +1,19 @@
+# Contexte = frontend/. Seuls package*.json, index.html, vite.config.js, public/, src/ et
+# nginx.conf sont utiles au build.
+node_modules/
+dist/
+e2e/
+playwright-report/
+test-results/
+blob-report/
+playwright/
+playwright.config.js
+src/test/
+**/*.test.js
+**/*.test.jsx
+.env
+.env.*
+!.env.example
+*.local
+*.local.json
+.git

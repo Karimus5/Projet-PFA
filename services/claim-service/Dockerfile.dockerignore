@@ -1,0 +1,10 @@
+# .dockerignore de claim-service (lu par BuildKit à côté du Dockerfile ; contexte = racine du dépôt).
+# Liste BLANCHE : tout est exclu, puis seuls les fichiers nécessaires à la compilation sont repris.
+# Jamais envoyés : .git, .env, target/, node_modules/, tests, données, sauvegardes, comptes de démo.
+*
+!pom.xml
+!services/*/pom.xml
+!services/claim-service/src/main/
+**/target/
+**/.env
+**/*.local.json

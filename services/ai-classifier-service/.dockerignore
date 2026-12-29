@@ -1,0 +1,17 @@
+# Contexte = services/ai-classifier-service. Seuls requirements.txt, api/, classifier/ et model/
+# sont copiés ; le reste ne doit jamais être envoyé au démon Docker.
+venv/
+.venv/
+**/__pycache__/
+**/*.py[cod]
+.pytest_cache/
+tests/
+pytest.ini
+data/
+reports/
+predict.py
+.env
+.env.*
+*.local.json
+.git
+model/*.tmp
