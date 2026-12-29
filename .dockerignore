@@ -1,0 +1,15 @@
+# Filet de sécurité pour tout build dont le contexte est la racine du dépôt. Les images des services
+# Java utilisent leur propre liste blanche (services/<nom>/Dockerfile.dockerignore), prioritaire.
+.git
+.env
+.env.*
+**/.env
+*.local.json
+**/*.local.json
+backups/
+.run/
+reports/logs/
+**/target/
+**/node_modules/
+**/venv/
+**/__pycache__/

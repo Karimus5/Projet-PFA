@@ -48,3 +48,6 @@ frontend/playwright/.cache/
 
 # Python : caches de tests (filet de sécurité)
 .pytest_cache/
+
+# Sauvegardes pg_dump des bases de travail (docs/DOCKER.md) : données réelles, JAMAIS versionnées
+backups/

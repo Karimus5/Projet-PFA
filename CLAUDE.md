@@ -638,6 +638,29 @@ Communication : REST synchrone (OpenFeign, URL fixe, pas d'Eureka) claim-service
   ''\357\273\277'' | psql -v ON_ERROR_STOP=1 -U $POSTGRES_USER -d postgres'` (README).
   Un seul utilisateur PostgreSQL (`POSTGRES_USER`) pour toutes les bases en développement.
 
+## Mode Docker (supplémentaire, volet DevOps — branche docker/conteneurisation, 2026-12-10)
+- Décision utilisateur : mode AJOUTÉ, le lancement local ci-dessus reste la référence et ne doit
+  pas changer de comportement. Guide : `docs/DOCKER.md` ; `docker compose up --build`.
+- Même `docker-compose.yml` : postgres / rabbitmq INCHANGÉS (noms de conteneurs, volumes, ports
+  publiés, utilisés par les scripts), + 9 services sur le réseau `reclamations-backend`. Publiés :
+  5173 (nginx du frontend, relaie `/api` vers `api-gateway:8080`, réglé pour le SSE) et 8080 ; le
+  reste est interne. Service IA ni publié ni dans Eureka (`AI_SERVICE_HOST=0.0.0.0` dans le conteneur).
+- **Bases de travail PARTAGÉES** avec le mode local (décision utilisateur) ; pièces jointes = même
+  dossier de l'hôte monté sur `/data/attachments`. Jamais `docker compose down -v` (supprime
+  `postgres-data`) : toujours l'avertir dans la doc. Sauvegardes `pg_dump` dans `backups/` (ignoré).
+- Aucune modification de code : les URL étaient déjà paramétrées (`CONFIG_SERVER_URL`,
+  `EUREKA_URL`, `EUREKA_HOSTNAME`, `CONFIG_REPO_LOCATION`, `POSTGRES_HOST`, `RABBITMQ_HOST`,
+  `AI_SERVICE_URL`) ; le compose fixe les ports INTERNES (5432, 5672), pas ceux de `.env`.
+  Frontend construit avec `VITE_API_URL=/` (URLs relatives).
+- Dockerfiles Java : contexte = racine, filtre `services/<nom>/Dockerfile.dockerignore` (liste
+  blanche : tous les `pom.xml` — le parent déclare les 7 modules — + `src/main` du module),
+  `maven:3.9-eclipse-temurin-17` → `eclipse-temurin:17-jre-alpine`, utilisateur `app`,
+  `JAVA_OPTS=-XX:MaxRAMPercentage=75`, `mem_limit: 512m`, `-Dmaven.test.skip=true` (tests hors image).
+  config-server : `config-repo/` COPIÉ dans l'image (reconstruire après modification).
+- `JWT_SECRET` / `AI_SERVICE_API_KEY` en `${…:-}` (pas `:?`) dans le compose : le fichier est
+  interprété en entier même pour `up -d postgres rabbitmq`, `start-all.ps1 -NoAi` doit marcher sans clé.
+- Ne pas lancer `docker compose config` ni `docker inspect` (affichent les secrets développés).
+
 ## Conventions
 - Monorepo : un dossier par service backend sous `services/` (Spring + IA ; `frontend/` reste à la racine),
   modules Maven `services/<nom>` déclarés dans le `pom.xml` parent ; chaque pom enfant a

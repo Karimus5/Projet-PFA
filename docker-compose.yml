@@ -1,31 +1,86 @@
-# Docker Compose sert UNIQUEMENT à l'infrastructure (bases de données, broker de messages).
-# Les services Java/Python/React se lancent hors conteneur (mvnw spring-boot:run, IDE, uvicorn, npm).
+# Deux usages de ce fichier (voir docs/DOCKER.md) :
 #
-# Démarrer      :  docker compose up -d postgres rabbitmq
-# Arrêter       :  docker compose down        (les données sont conservées dans le volume)
-# Tout effacer  :  docker compose down -v     (supprime aussi les données ; le script d'init sera rejoué)
+#  1. Mode LOCAL (référence, cahier des charges §6/§9/§11) : Compose ne lance que l'infrastructure,
+#     les services tournent hors conteneur (mvnw spring-boot:run, IDE, uvicorn, npm).
+#        docker compose up -d postgres rabbitmq          (ce que fait scripts/start-all.ps1)
 #
-# Les variables sont lues depuis le fichier .env (copier .env.example en .env).
+#  2. Mode DOCKER (supplémentaire, projet DevOps) : toute la plateforme en conteneurs.
+#        docker compose up --build                        (frontend : http://localhost:5173)
+#
+# Arrêter          :  docker compose down     (conteneurs supprimés, DONNÉES CONSERVÉES dans les volumes)
+# /!\ NE PAS utiliser « docker compose down -v » : -v supprime le volume postgres-data, c'est-à-dire
+#     les bases de TRAVAIL (auth_db, claim_db, notification_db, stats_db) partagées avec le mode local.
+#
+# Les variables sont lues depuis le fichier .env (copier .env.example en .env, jamais versionné).
+# Aucun secret n'est écrit ici : uniquement des références ${...}.
 
 name: reclamations
 
+# --- Blocs communs (extensions YAML, réutilisées par ancres) ---------------------------------------
+
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
+# Services Java : variables d'infrastructure, avec les NOMS DE SERVICES Docker à la place de localhost.
+# Les ports sont ceux du réseau interne (5432, 5672), indépendants des ports publiés de .env.
+x-spring-env: &spring-env
+  CONFIG_SERVER_URL: http://config-server:8888
+  EUREKA_URL: http://discovery-service:8761/eureka/
+  JAVA_OPTS: -XX:MaxRAMPercentage=75 -XX:+ExitOnOutOfMemoryError
+
+x-postgres-env: &postgres-env
+  POSTGRES_HOST: postgres
+  POSTGRES_PORT: "5432"
+  POSTGRES_USER: ${POSTGRES_USER:?POSTGRES_USER manquant dans .env}
+  POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD manquant dans .env}
+
+x-rabbitmq-env: &rabbitmq-env
+  RABBITMQ_HOST: rabbitmq
+  RABBITMQ_PORT: "5672"
+  RABBITMQ_USER: ${RABBITMQ_USER:?RABBITMQ_USER manquant dans .env}
+  RABBITMQ_PASSWORD: ${RABBITMQ_PASSWORD:?RABBITMQ_PASSWORD manquant dans .env}
+
+# Service Java : redémarrage, journaux bornés, mémoire limitée (la JVM en prend 75 %).
+x-spring-service: &spring-service
+  restart: unless-stopped
+  logging: *logging
+  mem_limit: 512m
+  networks: [backend]
+
+# Santé d'un service Java : /actuator/health (wget de BusyBox, présent dans l'image Alpine).
+# start_period large : 7 JVM démarrent en même temps sur une machine de développement.
+x-spring-healthcheck: &spring-healthcheck
+  interval: 10s
+  timeout: 5s
+  retries: 12
+  start_period: 120s
+
 services:
+
+  # ============================ Infrastructure (modes local ET Docker) ============================
 
   postgres:
     image: postgres:16-alpine
     container_name: reclamations-postgres
     restart: unless-stopped
+    logging: *logging
+    # Port publié comme avant : nécessaire au mode local et aux scripts (scripts/*.ps1).
     ports:
       - "${POSTGRES_PORT:-5432}:5432"
     environment:
       POSTGRES_USER: ${POSTGRES_USER:?POSTGRES_USER manquant dans .env}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD manquant dans .env}
       # Base créée par défaut par l'image ; les bases des services (auth_db, ...) sont créées
-      # par les scripts de docker/postgres/init/.
+      # par les scripts de docker/postgres/init/ (volume vide seulement, idempotents).
       POSTGRES_DB: ${POSTGRES_DB:-postgres}
     volumes:
+      # Volume PARTAGÉ avec le mode local : mêmes bases de travail dans les deux modes.
       - postgres-data:/var/lib/postgresql/data
       - ./docker/postgres/init:/docker-entrypoint-initdb.d:ro
+    networks: [backend]
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
       interval: 10s
@@ -33,7 +88,7 @@ services:
       retries: 10
 
   # Broker de messages : événements des réclamations (claim-service → notification-service,
-  # puis stats-service). Interface de gestion : http://localhost:15672 (identifiants du .env).
+  # stats-service). Interface de gestion : http://localhost:15672 (identifiants du .env).
   rabbitmq:
     image: rabbitmq:4.1-management-alpine
     container_name: reclamations-rabbitmq
@@ -41,6 +96,7 @@ services:
     # sans lui, un conteneur recréé ne retrouverait pas les files enregistrées dans le volume.
     hostname: reclamations-rabbitmq
     restart: unless-stopped
+    logging: *logging
     ports:
       - "${RABBITMQ_PORT:-5672}:5672"
       - "${RABBITMQ_MANAGEMENT_PORT:-15672}:15672"
@@ -50,6 +106,7 @@ services:
       RABBITMQ_DEFAULT_PASS: ${RABBITMQ_PASSWORD:?RABBITMQ_PASSWORD manquant dans .env}
     volumes:
       - rabbitmq-data:/var/lib/rabbitmq
+    networks: [backend]
     healthcheck:
       # check_port_connectivity : « healthy » seulement quand le port AMQP accepte les connexions
       # (ping répond dès que le nœud tourne, avant l'ouverture des ports).
@@ -57,6 +114,194 @@ services:
       interval: 10s
       timeout: 10s
       retries: 10
+
+  # ================================ Socle Spring Cloud (mode Docker) ================================
+
+  config-server:
+    <<: *spring-service
+    build:
+      context: .
+      dockerfile: services/config-server/Dockerfile
+    container_name: reclamations-config-server
+    environment:
+      JAVA_OPTS: -XX:MaxRAMPercentage=75 -XX:+ExitOnOutOfMemoryError
+      # config-repo/ est copié dans l'image (Dockerfile) : reconstruire après une modification.
+      CONFIG_REPO_LOCATION: file:/config-repo/
+    healthcheck:
+      <<: *spring-healthcheck
+      test: ["CMD-SHELL", "wget -qO /dev/null http://127.0.0.1:8888/actuator/health || exit 1"]
+
+  discovery-service:
+    <<: *spring-service
+    build:
+      context: .
+      dockerfile: services/discovery-service/Dockerfile
+    container_name: reclamations-discovery-service
+    environment:
+      CONFIG_SERVER_URL: http://config-server:8888
+      EUREKA_HOSTNAME: discovery-service
+      JAVA_OPTS: -XX:MaxRAMPercentage=75 -XX:+ExitOnOutOfMemoryError
+    depends_on:
+      config-server: { condition: service_healthy }
+    healthcheck:
+      <<: *spring-healthcheck
+      test: ["CMD-SHELL", "wget -qO /dev/null http://127.0.0.1:8761/actuator/health || exit 1"]
+
+  # ================================== Services métier (mode Docker) =================================
+
+  auth-service:
+    <<: *spring-service
+    build:
+      context: .
+      dockerfile: services/auth-service/Dockerfile
+    container_name: reclamations-auth-service
+    environment:
+      <<: [*spring-env, *postgres-env]
+      JWT_SECRET: ${JWT_SECRET:-}
+      JWT_EXPIRATION: ${JWT_EXPIRATION:-1h}
+      ADMIN_EMAIL: ${ADMIN_EMAIL:-}
+      ADMIN_PASSWORD: ${ADMIN_PASSWORD:-}
+      ADMIN_NAME: ${ADMIN_NAME:-Administrateur}
+    depends_on:
+      postgres: { condition: service_healthy }
+      config-server: { condition: service_healthy }
+      discovery-service: { condition: service_healthy }
+    healthcheck:
+      <<: *spring-healthcheck
+      test: ["CMD-SHELL", "wget -qO /dev/null http://127.0.0.1:8081/actuator/health || exit 1"]
+
+  claim-service:
+    <<: *spring-service
+    build:
+      context: .
+      dockerfile: services/claim-service/Dockerfile
+    container_name: reclamations-claim-service
+    environment:
+      <<: [*spring-env, *postgres-env, *rabbitmq-env]
+      # Service IA par son nom sur le réseau interne (URL fixe, pas d'Eureka).
+      AI_SERVICE_URL: http://ai-classifier-service:8000
+      AI_SERVICE_API_KEY: ${AI_SERVICE_API_KEY:-}
+      CLAIMS_STORAGE_DIR: /data/attachments
+    volumes:
+      # Pièces jointes : MÊME dossier de l'hôte que le mode local (les bases sont partagées).
+      - ${CLAIMS_STORAGE_DIR:-~/reclamations-data/attachments}:/data/attachments
+    depends_on:
+      postgres: { condition: service_healthy }
+      rabbitmq: { condition: service_healthy }
+      config-server: { condition: service_healthy }
+      discovery-service: { condition: service_healthy }
+      # Démarré avant pour que les premières réclamations soient classées ; s'il s'arrête ensuite,
+      # claim-service se replie sur le classement manuel (statut NEW).
+      ai-classifier-service: { condition: service_healthy }
+    healthcheck:
+      <<: *spring-healthcheck
+      test: ["CMD-SHELL", "wget -qO /dev/null http://127.0.0.1:8082/actuator/health || exit 1"]
+
+  notification-service:
+    <<: *spring-service
+    build:
+      context: .
+      dockerfile: services/notification-service/Dockerfile
+    container_name: reclamations-notification-service
+    environment:
+      <<: [*spring-env, *postgres-env, *rabbitmq-env]
+    depends_on:
+      postgres: { condition: service_healthy }
+      rabbitmq: { condition: service_healthy }
+      config-server: { condition: service_healthy }
+      discovery-service: { condition: service_healthy }
+    healthcheck:
+      <<: *spring-healthcheck
+      # Inclut l'état de RabbitMQ (DOWN si le broker est arrêté ; l'API reste utilisable).
+      test: ["CMD-SHELL", "wget -qO /dev/null http://127.0.0.1:8083/actuator/health || exit 1"]
+
+  stats-service:
+    <<: *spring-service
+    build:
+      context: .
+      dockerfile: services/stats-service/Dockerfile
+    container_name: reclamations-stats-service
+    environment:
+      <<: [*spring-env, *postgres-env, *rabbitmq-env]
+    depends_on:
+      postgres: { condition: service_healthy }
+      rabbitmq: { condition: service_healthy }
+      config-server: { condition: service_healthy }
+      discovery-service: { condition: service_healthy }
+    healthcheck:
+      <<: *spring-healthcheck
+      test: ["CMD-SHELL", "wget -qO /dev/null http://127.0.0.1:8084/actuator/health || exit 1"]
+
+  # Service IA : JAMAIS publié sur l'hôte ni enregistré dans Eureka ; seul claim-service l'appelle
+  # sur le réseau interne (clé X-API-Key).
+  ai-classifier-service:
+    build:
+      context: services/ai-classifier-service
+    container_name: reclamations-ai-classifier-service
+    restart: unless-stopped
+    logging: *logging
+    mem_limit: 512m
+    networks: [backend]
+    environment:
+      AI_SERVICE_API_KEY: ${AI_SERVICE_API_KEY:-}
+      AI_SERVICE_HOST: 0.0.0.0
+      AI_SERVICE_PORT: "8000"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=3)"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 30s
+
+  # ============================== Point d'entrée et frontend (mode Docker) ==========================
+
+  api-gateway:
+    <<: *spring-service
+    build:
+      context: .
+      dockerfile: services/api-gateway/Dockerfile
+    container_name: reclamations-api-gateway
+    environment:
+      <<: *spring-env
+      JWT_SECRET: ${JWT_SECRET:-}
+    ports:
+      - "${GATEWAY_PORT:-8080}:8080"
+    depends_on:
+      config-server: { condition: service_healthy }
+      discovery-service: { condition: service_healthy }
+      auth-service: { condition: service_healthy }
+      claim-service: { condition: service_healthy }
+      notification-service: { condition: service_healthy }
+      stats-service: { condition: service_healthy }
+    healthcheck:
+      <<: *spring-healthcheck
+      test: ["CMD-SHELL", "wget -qO /dev/null http://127.0.0.1:8080/actuator/health || exit 1"]
+
+  frontend:
+    build:
+      context: frontend
+    container_name: reclamations-frontend
+    restart: unless-stopped
+    logging: *logging
+    mem_limit: 128m
+    networks: [backend]
+    # nginx (non root) écoute sur 8080 dans le conteneur ; publié sur 5173 comme « npm run dev »
+    # (origine autorisée par le CORS de la gateway).
+    ports:
+      - "${FRONTEND_PORT:-5173}:8080"
+    depends_on:
+      api-gateway: { condition: service_healthy }
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO /dev/null http://127.0.0.1:8080/healthz || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+
+networks:
+  # Réseau interne : les services se joignent par leur nom (postgres, rabbitmq, config-server...).
+  # Seuls les ports listés dans « ports » sont accessibles depuis l'hôte.
+  backend:
+    name: reclamations-backend
 
 volumes:
   postgres-data:
