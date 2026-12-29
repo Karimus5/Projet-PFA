@@ -661,6 +661,16 @@ Communication : REST synchrone (OpenFeign, URL fixe, pas d'Eureka) claim-service
   interprété en entier même pour `up -d postgres rabbitmq`, `start-all.ps1 -NoAi` doit marcher sans clé.
 - Ne pas lancer `docker compose config` ni `docker inspect` (affichent les secrets développés).
 
+## CI/CD (GitHub Actions, 2026-12-29) — `.github/workflows/ci.yml`, guide `docs/CICD.md`
+- `pull_request` et push sur `main` : jobs `backend`, `ia`, `frontend` en parallèle, puis `images` (pull
+  request, 9 images construites sans publication) ou `publication` (`main` seulement, GHCR
+  `ghcr.io/karimus5/projet-pfa/<service>`, tags `latest` + SHA). Pas de déploiement automatique.
+- Aucun conteneur PostgreSQL / RabbitMQ : les tests n'en ont pas besoin. Aucun secret à configurer
+  (`GITHUB_TOKEN`) ; `packages: write` réservé à `publication`. Actions figées par SHA.
+- Liste des images : ancre YAML `&images` du job `images` ; nouveau service = une ligne à y ajouter.
+- `.github/scripts/test_summary.py` : compte les tests JUnit, échoue si aucun test n'est trouvé.
+- Jamais de `continue-on-error`. Dépôt PUBLIC : logs et artefacts visibles par tous.
+
 ## Conventions
 - Monorepo : un dossier par service backend sous `services/` (Spring + IA ; `frontend/` reste à la racine),
   modules Maven `services/<nom>` déclarés dans le `pom.xml` parent ; chaque pom enfant a

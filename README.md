@@ -1,5 +1,7 @@
 # Plateforme intelligente de gestion des réclamations clients
 
+[![CI/CD](https://github.com/Karimus5/Projet-PFA/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/Karimus5/Projet-PFA/actions/workflows/ci.yml)
+
 PFA 2026-2027 — architecture microservices (Spring Boot / Spring Cloud) et classification par IA.
 Cahier des charges : [`docs/cahier-des-charges.pdf`](docs/cahier-des-charges.pdf).
 
@@ -23,6 +25,9 @@ sans conteneur. C'est le mode de **référence**.
 **Mode Docker (supplémentaire, volet DevOps) :** toute la plateforme en conteneurs avec
 `docker compose up --build` (frontend sur http://localhost:5173). Voir la section
 [Mode Docker](#mode-docker-supplémentaire) et [`docs/DOCKER.md`](docs/DOCKER.md).
+
+**CI/CD :** GitHub Actions teste le projet, construit les images Docker et les publie sur GHCR depuis
+`main` (sans déploiement automatique). Voir [`docs/CICD.md`](docs/CICD.md).
 
 **En bref (machine déjà installée) :**
 ```powershell
